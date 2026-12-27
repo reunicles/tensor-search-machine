@@ -1,5 +1,5 @@
 diff --git a/config/config.json.in b/config/config.json.in
-index ab64e84..cc7e24b 100644
+index ab64e84..b167f55 100644
 --- a/config/config.json.in
 +++ b/config/config.json.in
 @@ -1017,6 +1017,10 @@
@@ -7,8 +7,8 @@ index ab64e84..cc7e24b 100644
        "supported": true
      },
 +    "Xtsearch": {
-+      // RV64 only.
-+      "supported": true
++      // RV64 with 64-bit vector elements only.
++      "supported": @CONFIG_ELEN_IS_64@
 +    },
      "Zvfbfmin": {
        "supported": true

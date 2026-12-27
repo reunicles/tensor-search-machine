@@ -9,7 +9,9 @@
 // All three use the custom-0 opcode. They add no registers or CSRs, so an
 // operating system that saves the vector state needs no change.
 
-function clause currentlyEnabled(Ext_Xtsearch) = hartSupports(Ext_Xtsearch) & currentlyEnabled(Ext_Zve64x) & xlen == 64
+// This does not depend on the vector unit being switched on in mstatus, because
+// ts.ldshape uses only integer registers. The other two also check Zve32f, which does.
+function clause currentlyEnabled(Ext_Xtsearch) = hartSupports(Ext_Xtsearch) & hartSupports(Ext_Zve64x) & xlen == 64
 
 // ****************************** ts.vfwbdot.vv *********************************
 //
