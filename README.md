@@ -9,7 +9,7 @@ three new instructions.
 
 ![Block diagram: a 32 MB SRAM feeds a RISC-V core and a vector unit with eight dot-product lanes](docs/block-diagram.svg)
 
-The next version is a PCIe card with 64 GB of DRAM, where the SRAM holds the tiles being
+The next version is a PCIe card with two 32 GB DIMMs, where the SRAM holds the tiles being
 scored: see [The machine as a PCIe card](docs/card.md).
 
 ## Scoring and shapes
@@ -196,7 +196,7 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 | `include/tsearch_kernel.h` | The search loop |
 | `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
 | `api/` | The host interface, with a plain C version to test programs without a card |
-| `card/` | The card's registers and commands |
+| `card/` | The card's registers and commands, and a check of the DMA engine |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
 ### Results so far

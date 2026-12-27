@@ -3,10 +3,20 @@
 **Status: draft.** The interface files below exist and are checked. No card hardware or
 driver exists yet.
 
-The first card holds 64 GB of DRAM and does exact search only. Data is loaded once and
+The first card holds 64 GB of DRAM, as two 32 GB DIMMs, and does exact search only. Data is loaded once and
 stays on the card. A GPU or CPU sends a query and gets back ids and scores.
 
 ![A host computer, GPU and network card reach the card's DMA engine over PCIe. Data goes to DRAM, is streamed to on-chip SRAM in tiles, and is scored by the search unit](card.svg)
+
+## Keep it simple
+
+The design should be small enough for one person to understand. Four rules follow.
+
+- **One job per block.** The five blocks in the picture are the whole machine.
+- **One way to search.** Version 1 scans every item. There is no index and no tuning.
+- **Reuse standard parts, write the parts that are ours.** We write the streamer and the
+  search unit. The PCIe block, the DRAM controller and the DMA engine already exist.
+- **Add a feature only when a measurement asks for it.**
 
 ## Interface files
 
@@ -33,6 +43,37 @@ Two separate engines move data, because they do different jobs.
   host memory, and can read any PCIe device that exposes its own memory.
 - **Streamer.** Reads the next tile from DRAM into SRAM while the current tile is scored.
 
+We write the streamer, because it only reads tiles in order. For the DMA engine we reuse
+[PULP iDMA](https://github.com/pulp-platform/iDMA), which is open source under the
+Solderpad 0.51 license.
+
+| Part | On an FPGA card | On a custom chip |
+|---|---|---|
+| Streamer | Ours | Ours |
+| DMA engine | PULP iDMA | PULP iDMA |
+| PCIe | Built into the FPGA | Licensed |
+| DRAM controller and pins | Supplied by the FPGA vendor | Licensed |
+
+### Does iDMA fit the AWS F2 host interface?
+
+Yes, in simulation. [`card/dma/check.sh`](../card/dma/check.sh) builds iDMA at 512 bits and
+checks every burst against
+[Amazon's rules](https://awsdocs-fpga-f2.readthedocs-hosted.com/latest/hdk/docs/AWS-Shell-Interface-Specification.html):
+full-width beats, incrementing bursts, no crossing of a 4 KB boundary, and contiguous byte
+enables.
+
+| Memory delay | Random stalls | Copies | Rule violations | Bytes per cycle, of 64 |
+|---|---|---|---|---|
+| 20 cycles | None | 400, random sizes and addresses | 0 | 60.4 |
+| 20 cycles | 40% | 400, random sizes and addresses | 0 | 31.5 |
+| 250 cycles | None | 100, 64 KB each | 0 | 62.7 |
+
+All copied data was correct. This tests iDMA against a simple memory model, not Amazon's
+own shell. Still to do: route its one port between PCIe and DRAM, read commands from the
+ring, and keep each transfer inside Amazon's 8 microsecond limit when the host is slow.
+
+### Direct transfers from other cards
+
 A network card already has its own DMA engine. If our card exposes its memory as a PCIe
 window, the network card can write documents straight into it. Direct transfers depend on
 the server: Linux allows them below one PCIe switch, and across root ports only on
@@ -45,13 +86,12 @@ These are peak figures from arithmetic at 1 GHz, before any overhead.
 
 | Memory | Bandwidth | 64 GB scan, 8 query rows | 64 GB scan, 32 query rows | 1 million vectors of width 768, one query |
 |---|---|---|---|---|
-| One DDR5-6400 DIMM | 51 GB/s | 1.25 s | 2.0 s | 30 ms |
-| Two DIMMs on separate channels | 102 GB/s | 0.63 s | 2.0 s | 15 ms |
+| **Our card: two DDR5-6400 DIMMs, each on its own channel** | 102 GB/s | 0.63 s | 2.0 s | 15 ms |
+| One DIMM, for comparison | 51 GB/s | 1.25 s | 2.0 s | 30 ms |
 | HBM, limited by our 128 GB/s port | 128 GB/s | 0.50 s | 2.0 s | 12 ms |
 
-- **Queries should share a scan.** With one DIMM, 512 multipliers can score 20 query rows
-  in the time one pass of the data takes. That can be 20 single-row queries from
-  different agents.
+- **Queries should share a scan.** In the time one pass of the data takes, 512 multipliers
+  can score 10 query rows. That can be 10 single-row queries from different agents.
 - **The SRAM may not need to be 32 MB.** In a scan each tile is used once and replaced,
   so a few MB may be enough to hide the DRAM's delay. The timing model will choose the
   size. A larger SRAM still helps small collections that are searched again and again.
