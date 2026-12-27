@@ -168,9 +168,29 @@ never stored. Only the best match per query row and the top-k list are kept.
 | Row width different from the query | Skip the item | Nothing is cut or padded to fit |
 | Largest k, the number of results a search returns | 128 | One top-k instruction keeps a list of up to 128 results. The sample program uses 32 or fewer |
 
-## Next step
+## Run the simulator
 
-The instructions are written in [Sail](https://github.com/rems-project/sail),
-the language of the [official RISC-V model](https://github.com/riscv/sail-riscv), which
-builds into a simulator. C programs compiled with standard Clang or GCC run on it. The
-simulator checks results, not speed.
+The instructions are written in [Sail](https://github.com/rems-project/sail), the
+language of the [official RISC-V model](https://github.com/riscv/sail-riscv). Sail
+turns that model plus this spec into a simulator. C programs compiled with standard
+Clang or GCC run on it. It checks results, not speed.
+
+On Ubuntu:
+
+    sudo apt-get install git curl cmake ninja-build g++ libgmp-dev clang lld
+    ./build.sh
+    FLAGS=-DONLY=8 ./run.sh tests/test_search.c
+
+`build.sh` downloads the Sail compiler and the RISC-V model, and takes about 20
+minutes. The last line runs one search of forty items with an 8 × 32 query, in about a minute. `./run.sh`
+alone runs all the tests and takes much longer, since the Sail simulator is slow, and `./run.sh my_program.c` runs your own program.
+
+| Folder | Contents |
+|---|---|
+| `sail/` | The machine-readable spec |
+| `include/tsearch.h` | The three instructions as C functions |
+| `include/tsearch_kernel.h` | The search loop |
+| `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
+| `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
+
+@@RESULTS@@

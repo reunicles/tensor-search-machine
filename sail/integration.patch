@@ -75,3 +75,17 @@ index 6e94689..2eba9ed 100644
    // Control and Status Register (CSR) Instructions
    Zicsr {
      requires core
+diff --git a/test/first_party/src/elen_32.json b/test/first_party/src/elen_32.json
+index 51ad9e9..afbbafb 100644
+--- a/test/first_party/src/elen_32.json
++++ b/test/first_party/src/elen_32.json
+@@ -11,6 +11,9 @@
+     },
+     "Zvknhb": {
+       "supported": false
++    },
++    "Xtsearch": {
++      "supported": false
+     }
+   }
+ }
