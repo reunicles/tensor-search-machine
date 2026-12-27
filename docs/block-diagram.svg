@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 640" width="760" height="640" role="img" aria-label="Eight dot-product lanes match one full-width SRAM read per cycle" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a887f"/></marker></defs>
+<rect width="760" height="640" fill="#fff"/>
+<text x="24" y="34" font-size="15" fill="#1a1a19" text-anchor="start" font-weight="600">Eight dot-product lanes match one full-width SRAM read per cycle</text>
+<rect x="24" y="52" width="712" height="100" rx="8" fill="#f1f1ee" stroke="#a8a69c"/>
+<text x="40" y="74" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">32 MB SRAM</text>
+<rect x="40" y="88" width="158" height="50" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="119" y="109" font-size="13" fill="#1a1a19" text-anchor="middle">Item table</text>
+<text x="119" y="126" font-size="11.5" fill="#5c5b56" text-anchor="middle">address, rows, width</text>
+<rect x="214" y="88" width="158" height="50" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="293" y="109" font-size="13" fill="#1a1a19" text-anchor="middle">Item rows</text>
+<text x="293" y="126" font-size="11.5" fill="#5c5b56" text-anchor="middle">FP16</text>
+<rect x="388" y="88" width="158" height="50" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="467" y="109" font-size="13" fill="#1a1a19" text-anchor="middle">Query rows</text>
+<text x="467" y="126" font-size="11.5" fill="#5c5b56" text-anchor="middle">FP16</text>
+<rect x="562" y="88" width="158" height="50" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="641" y="109" font-size="13" fill="#1a1a19" text-anchor="middle">Results</text>
+<text x="641" y="126" font-size="11.5" fill="#5c5b56" text-anchor="middle">top-k scores and ids</text>
+<rect x="24" y="204" width="208" height="180" rx="8" fill="#f1f1ee" stroke="#a8a69c"/>
+<text x="40" y="228" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">RISC-V core</text>
+<text x="40" y="245" font-size="11.5" fill="#5c5b56" text-anchor="start">Runs the search loop</text>
+<rect x="40" y="264" width="176" height="104" rx="8" fill="#dde9f8" stroke="#2a78d6" stroke-width="2"/>
+<text x="52" y="288" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Shape check</text>
+<text x="52" y="306" font-size="11.5" fill="#1a1a19" text-anchor="start">ts.ldshape</text>
+<text x="52" y="328" font-size="11.5" fill="#5c5b56" text-anchor="start">Loads one table entry,</text>
+<text x="52" y="344" font-size="11.5" fill="#5c5b56" text-anchor="start">flags a width mismatch</text>
+<rect x="264" y="204" width="472" height="384" rx="8" fill="#f1f1ee" stroke="#a8a69c"/>
+<text x="280" y="228" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Vector unit</text>
+<rect x="280" y="246" width="416" height="72" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="296" y="270" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">32 vector registers of 1024 bits</text>
+<text x="296" y="288" font-size="11.5" fill="#5c5b56" text-anchor="start">Hold the current tile: item row, 8 query rows,</text>
+<text x="296" y="304" font-size="11.5" fill="#5c5b56" text-anchor="start">running scores and the top-k list</text>
+<rect x="280" y="358" width="416" height="100" rx="8" fill="#dde9f8" stroke="#2a78d6" stroke-width="2"/>
+<text x="296" y="382" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">8 dot-product lanes</text>
+<text x="680" y="382" font-size="11.5" fill="#1a1a19" text-anchor="end">ts.vfwbdot.vv</text>
+<rect x="296.0" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="344.5" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="393.0" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="441.5" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="490.0" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="538.5" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="587.0" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<rect x="635.5" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
+<text x="296" y="429" font-size="11.5" fill="#5c5b56" text-anchor="start">64 FP16 multipliers in each lane, 512 in total</text>
+<text x="296" y="445" font-size="11.5" fill="#5c5b56" text-anchor="start">One FP32 score per query row</text>
+<rect x="280" y="500" width="128" height="72" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="344" y="522" font-size="13" fill="#1a1a19" text-anchor="middle">Best match</text>
+<text x="344" y="538" font-size="13" fill="#1a1a19" text-anchor="middle">per query row</text>
+<text x="344" y="558" font-size="11.5" fill="#5c5b56" text-anchor="middle">vfmax.vv</text>
+<rect x="424" y="500" width="128" height="72" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="488" y="522" font-size="13" fill="#1a1a19" text-anchor="middle">Add up the</text>
+<text x="488" y="538" font-size="13" fill="#1a1a19" text-anchor="middle">query rows</text>
+<text x="488" y="558" font-size="11.5" fill="#5c5b56" text-anchor="middle">vfredosum.vs</text>
+<rect x="568" y="500" width="128" height="72" rx="8" fill="#dde9f8" stroke="#2a78d6" stroke-width="2"/>
+<text x="632" y="522" font-size="13" fill="#1a1a19" text-anchor="middle" font-weight="600">Insert into</text>
+<text x="632" y="538" font-size="13" fill="#1a1a19" text-anchor="middle" font-weight="600">top-k list</text>
+<text x="632" y="558" font-size="11.5" fill="#1a1a19" text-anchor="middle">ts.vtopk.vfx</text>
+<path d="M184 138V264" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M488 152V246" fill="none" stroke="#8a887f" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M232 300H264" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M340 318V358" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M580 318V358" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M344 458V500" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M408 536H424" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M552 536H568" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<path d="M696 536H716V282H696" fill="none" stroke="#8a887f" stroke-width="1.25" marker-end="url(#a)"/>
+<text x="500" y="182" font-size="11.5" fill="#1a1a19" text-anchor="start">128 bytes per cycle = 64 FP16 values</text>
+<text x="350" y="342" font-size="11.5" fill="#5c5b56" text-anchor="start">1 item row, to every lane</text>
+<text x="590" y="342" font-size="11.5" fill="#5c5b56" text-anchor="start">1 query row each</text>
+<text x="354" y="483" font-size="11.5" fill="#5c5b56" text-anchor="start">8 scores</text>
+<rect x="24" y="606" width="20" height="14" rx="8" fill="#dde9f8" stroke="#2a78d6" stroke-width="2"/>
+<text x="52" y="617" font-size="11.5" fill="#1a1a19" text-anchor="start">New instruction</text>
+<rect x="168" y="606" width="20" height="14" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
+<text x="196" y="617" font-size="11.5" fill="#1a1a19" text-anchor="start">Standard RISC-V vector instructions, or memory</text>
+</svg>

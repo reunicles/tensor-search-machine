@@ -1,0 +1,102 @@
+# Tensor search machine
+
+**Status: draft spec, in review.** There is no simulator or hardware code here yet.
+
+The machine finds the tensors most similar to a query among FP16 tensors of mixed
+shapes held in a 32 MB SRAM. It is a standard 64-bit RISC-V vector processor plus
+three new instructions.
+
+![Block diagram: a 32 MB SRAM feeds a RISC-V core and a vector unit with eight dot-product lanes](docs/block-diagram.svg)
+
+## Scoring and shapes
+
+Each item gets one score. For every query row, take its best dot product with any
+row of the item, then add those up (MaxSim). With one row on each side this is a
+plain dot product.
+
+    score(Q, T) = sum over rows q of Q ( max over rows t of T ( q · t ) )
+
+- **Shapes:** a tensor is stored as rows of its last dimension. A 2 × 4 × 32 tensor
+  becomes 8 rows of 32. Row counts can differ freely.
+- **Row width must match the query.** Items with a different width are skipped, not
+  converted.
+- **Cosine:** normalize the rows before loading them.
+- **L2 distance, single vectors:** add one value to each row, minus half its squared
+  length for items and 1 for the query. The dot product then ranks by distance.
+- **Search:** every item is scored, so the ranking is exact for the stored FP16
+  values. There is no index.
+
+## Balance
+
+The machine is balanced for 8 query rows. The port delivers 64 FP16 values per
+cycle, and 8 lanes of 64 multipliers use each value 8 times, so both are fully busy.
+
+| Query rows | SRAM port busy | Multipliers busy | Scan of a full 32 MB at 1 GHz |
+|---|---|---|---|
+| 1 | 100% | 12.5% | 0.26 ms |
+| 4 | 100% | 50% | 0.26 ms |
+| **8** | **100%** | **100%** | **0.26 ms** |
+| 16 | 50% | 100% | 0.52 ms |
+| 32 | 25% | 100% | 1.05 ms |
+
+These are peak figures from arithmetic, not measurements. Loading the query, reading
+the item table and updating the top-k list come on top. The 32 MB holds about 21,800
+vectors of width 768, or 131,000 rows of width 128.
+
+## New instructions
+
+Three instructions are new. They add no registers, so an operating system that
+already saves the vector state needs no change.
+
+| Instruction | What it does |
+|---|---|
+| `ts.vfwbdot.vv vd, vs2, vs1` | Multiplies one row in `vs1` with each of 8 rows in `vs2` to `vs2+7`, and adds the 8 FP32 sums to `vd` |
+| `ts.vtopk.vfx vd, fs1, rs2` | Inserts score `fs1` with item id `rs2` into the best-first list in `vd`, and drops the last entry |
+| `ts.ldshape rd, (rs1), rs2` | Loads an item's address into `rd` and its row count into `rd+1`. The row count is -1 if the width differs from `rs2` |
+
+- **Formats:** the dot product has a 3-bit format field. FP16 is the only value
+  defined now. BF16, FP8 and int8 can be added without changing the other two
+  instructions.
+- **Rounding:** the products in one instruction are summed exactly and rounded once
+  to FP32, then added to `vd` with a second rounding. The order of the lane's adders
+  cannot change the result.
+- **Ranking:** equal scores go to the lower item id. A score that is not a number is
+  never inserted.
+- **Item table entry, 16 bytes:** address (64 bits), row count (32 bits), row width
+  (32 bits).
+- **Why not the draft RISC-V batched dot product:** it covers BF16, FP8, FP32 and
+  integers, but not FP16. All three instructions use opcode space that RISC-V
+  reserves for custom extensions.
+
+## Search loop and tiling
+
+As in flash attention, scores are reduced tile by tile and the full score table is
+never stored. Only the best match per query row and the top-k list are kept.
+
+1. Load the query rows into registers, 8 at a time.
+2. Read the next item table entry with `ts.ldshape`. Skip the item if its width does
+   not match.
+3. Load one item row and score it against all 8 query rows with `ts.vfwbdot.vv`.
+4. Keep the best match per query row, and repeat for the item's other rows.
+5. Add up the best matches and insert the total with `ts.vtopk.vfx`.
+
+- **One query row:** the operands swap. Eight item rows, possibly from different
+  items, are scored against the query row by one instruction.
+- **Wide rows:** 8 query rows of width 128 stay in registers. At width 768 they do
+  not fit, so items are scored in tiles of up to 32 rows. Reloading the query then
+  takes about 20% of the port, more for items with fewer rows.
+
+## To confirm in review
+
+| Choice | Proposed | Change it if |
+|---|---|---|
+| Query rows to balance for | 8, which needs 512 FP16 multipliers | Typical queries have about 32 rows or more. A systolic array is then worth another look |
+| Item width different from the query | Skip the item | You want it cut or padded to fit |
+| Largest k | 32 in the sample search program, 128 in the instruction | You need longer result lists |
+
+## Next step
+
+After review, these instructions get written in [Sail](https://github.com/rems-project/sail),
+the language of the [official RISC-V model](https://github.com/riscv/sail-riscv), which
+builds into a simulator. C programs compiled with standard Clang or GCC run on it. The
+simulator checks results, not speed.
