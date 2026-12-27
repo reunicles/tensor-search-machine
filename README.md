@@ -1,7 +1,7 @@
 # Tensor search machine
 
-**Status: machine-readable spec written, simulator in progress.** There is no hardware
-code here yet.
+**Status: the machine-readable spec and its simulator work.** There is no hardware design
+yet.
 
 The machine finds the tensors most similar to a query among FP16 tensors of mixed
 shapes held in a 32 MB SRAM. It is a standard 64-bit RISC-V vector processor plus
@@ -181,9 +181,10 @@ On Ubuntu:
     ./build.sh
     FLAGS=-DONLY=8 ./run.sh tests/test_search.c
 
-`build.sh` downloads the Sail compiler and the RISC-V model, and takes about 20
-minutes. The last line runs one search of forty items with an 8 × 32 query, in about a minute. `./run.sh`
-alone runs all the tests and takes much longer, since the Sail simulator is slow, and `./run.sh my_program.c` runs your own program.
+`build.sh` downloads the Sail compiler and the RISC-V model, and takes about 20 minutes.
+The last line runs one search of 40 items with an 8 × 32 query, in about a minute.
+`./run.sh` alone runs every test, which takes about half an hour because this kind of
+simulator is slow. `./run.sh my_program.c` runs your own program.
 
 | Folder | Contents |
 |---|---|
@@ -193,4 +194,23 @@ alone runs all the tests and takes much longer, since the Sail simulator is slow
 | `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
-@@RESULTS@@
+### Results so far
+
+At 1,024-bit registers, the instruction tests and all twelve searches pass, and the
+Sail and Spike simulators agree exactly. The instruction tests also pass in both at 256
+and 512 bits. The official model's own 57 test programs still pass with the extension
+added.
+
+This is how many instructions a search runs, next to the same search written with
+standard vector instructions only:
+
+| Query | Items | With the new instructions | Standard only |
+|---|---|---|---|
+| 8 × 128 | 40, up to 12 rows | 5,514 | 42,123 |
+| 32 × 128 | 16, up to 12 rows | 9,595 | 88,201 |
+| 8 × 768 | 8, up to 40 rows | 10,128 | 25,341 |
+| 1 × 128 | 40, up to 12 rows | 5,781 | 4,166 |
+
+Fewer instructions does not mean the same gain in time, because one `ts.vfwbdot.vv`
+does the work of many. One-row queries run more instructions than the standard version,
+since the program gathers rows from different items into groups of eight.
