@@ -1,0 +1,77 @@
+diff --git a/config/config.json.in b/config/config.json.in
+index ab64e84..cc7e24b 100644
+--- a/config/config.json.in
++++ b/config/config.json.in
+@@ -1017,6 +1017,10 @@
+     "Zvabd": {
+       "supported": true
+     },
++    "Xtsearch": {
++      // RV64 only.
++      "supported": true
++    },
+     "Zvfbfmin": {
+       "supported": true
+     },
+diff --git a/model/core/extensions.sail b/model/core/extensions.sail
+index f49a98a..6ad1dfd 100644
+--- a/model/core/extensions.sail
++++ b/model/core/extensions.sail
+@@ -417,6 +417,10 @@ function clause hartSupports(Ext_Zve64x) = sizeof(elen_exp) >= 6 & vector_suppor
+ enum clause extension = Ext_Zvabd
+ mapping clause extensionName = Ext_Zvabd <-> "zvabd"
+ function clause hartSupports(Ext_Zvabd) = sys_enable_experimental_extensions() & config extensions.Zvabd.supported
++// Custom tensor search instructions
++enum clause extension = Ext_Xtsearch
++mapping clause extensionName = Ext_Xtsearch <-> "xtsearch"
++function clause hartSupports(Ext_Xtsearch) = sys_enable_experimental_extensions() & config extensions.Xtsearch.supported
+ // Vector BF16 Converts
+ enum clause extension = Ext_Zvfbfmin
+ mapping clause extensionName = Ext_Zvfbfmin <-> "zvfbfmin"
+@@ -1019,4 +1023,7 @@ let extensions_ordered_for_isa_string = [
+ 
+   // Debug extensions
+   Ext_Sdtrig,
++
++  // Custom
++  Ext_Xtsearch,
+ ]
+diff --git a/model/postlude/validate_config.sail b/model/postlude/validate_config.sail
+index e1d83b2..d379d89 100644
+--- a/model/postlude/validate_config.sail
++++ b/model/postlude/validate_config.sail
+@@ -409,6 +409,10 @@ private function check_vext_config() -> bool = {
+     valid = false;
+     print_endline("Zvabd is enabled but Zve32x is disabled: Zvabd requires Zve32x.");
+   };
++  if (config extensions.Xtsearch.supported : bool) & xlen == 64 & not(hartSupports(Ext_Zve64x)) then {
++    valid = false;
++    print_endline("Xtsearch is enabled but Zve64x is disabled: Xtsearch requires Zve64x.");
++  };
+   valid;
+ }
+ 
+diff --git a/model/riscv.sail_project b/model/riscv.sail_project
+index 6e94689..2eba9ed 100644
+--- a/model/riscv.sail_project
++++ b/model/riscv.sail_project
+@@ -331,6 +331,19 @@ extensions {
+     }
+   }
+ 
++  Xtsearch {
++    requires core
++
++    Xtsearch_types {
++      before sys
++      files extensions/Xtsearch/xtsearch_types.sail
++    }
++    Xtsearch_insts {
++      requires sys, I, FD, V, Xtsearch_types
++      files extensions/Xtsearch/xtsearch_insts.sail
++    }
++  }
++
+   // Control and Status Register (CSR) Instructions
+   Zicsr {
+     requires core

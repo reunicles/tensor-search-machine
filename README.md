@@ -1,6 +1,6 @@
 # Tensor search machine
 
-**Status: spec written, simulator in progress.** There is no simulator or hardware
+**Status: machine-readable spec written, simulator in progress.** There is no hardware
 code here yet.
 
 The machine finds the tensors most similar to a query among FP16 tensors of mixed
@@ -53,15 +53,22 @@ vectors of width 768, or 131,000 rows of width 128.
 
 ## New instructions
 
+The exact definition is the machine-readable spec,
+[`sail/Xtsearch/xtsearch_insts.sail`](sail/Xtsearch/xtsearch_insts.sail). This section
+is a summary.
+
 Three instructions are new. They add no registers, so an operating system that
 already saves the vector state needs no change.
 
 | Instruction | What it does |
 |---|---|
-| `ts.vfwbdot.vv vd, vs2, vs1` | Multiplies one row in `vs1` with each of 8 rows in `vs2` to `vs2+7`, and adds the 8 FP32 sums to `vd` |
+| `ts.vfwbdot.vv vd, vs2, vs1` | Multiplies one row in `vs1` with each of 8 rows in a register group, and adds the 8 FP32 sums to `vd` |
 | `ts.vtopk.vfx vd, fs1, rs2` | Inserts score `fs1` with item id `rs2` into the best-first list in `vd`, and drops the last entry |
 | `ts.ldshape rd, (rs1), rs2` | Loads an item's address into `rd` and its row count into `rd+1`. The row count is -1 if the width differs from `rs2` |
 
+- **Register groups:** the top two bits of the `vs2` field pick the group of 8 registers.
+  The low three bits pick which 8 elements of `vd` collect the sums, so one register can
+  hold sums for several item rows.
 - **Formats:** the dot product has a 3-bit format field. FP16 is the only value
   defined now. BF16, FP8 and int8 can be added without changing the other two
   instructions.
@@ -104,7 +111,7 @@ never stored. Only the best match per query row and the top-k list are kept.
 
 ## Next step
 
-These instructions get written in [Sail](https://github.com/rems-project/sail),
+The instructions are written in [Sail](https://github.com/rems-project/sail),
 the language of the [official RISC-V model](https://github.com/riscv/sail-riscv), which
 builds into a simulator. C programs compiled with standard Clang or GCC run on it. The
 simulator checks results, not speed.
