@@ -10,12 +10,14 @@ stays on the card. A GPU or CPU sends a query and gets back ids and scores.
 
 ## Keep it simple
 
-The design should be small enough for one person to understand. Four rules follow.
+The design should be small enough for one person to understand. Five rules follow.
 
 - **One job per block.** The five blocks in the picture are the whole machine.
 - **One way to search.** Version 1 scans every item. There is no index and no tuning.
 - **Reuse standard parts, write the parts that are ours.** We write the streamer and the
   search unit. The PCIe block, the DRAM controller and the DMA engine already exist.
+- **Wrap everything that belongs to a vendor.** Memory blocks, clocks, PCIe and DDR5 sit
+  behind wrappers, so the same search core goes into an FPGA and a chip.
 - **Add a feature only when a measurement asks for it.**
 
 ## Interface files
@@ -115,7 +117,6 @@ These are peak figures from arithmetic at 1 GHz, before any overhead.
   so a few MB may be enough to hide the DRAM's delay. The timing model will choose the
   size. A larger SRAM still helps small collections that are searched again and again.
 - **Sizes that can grow:** DRAM channels, SRAM port width, and the number of search units.
-
 - **Expect about 92% of the peak rate.** [`card/dram/check.sh`](../card/dram/check.sh)
   streams reads through DDR5-6400 in Ramulator and gets 94 of 102 GB/s. DRAM refresh takes
   most of the rest. The full scan becomes 0.68 s, and the last column 16 ms.
