@@ -47,12 +47,12 @@ We write the streamer, because it only reads tiles in order. For the DMA engine 
 [PULP iDMA](https://github.com/pulp-platform/iDMA), which is open source under the
 Solderpad 0.51 license.
 
-| Part | On an FPGA card | On a custom chip |
+| Part | On an AMD FPGA | On a custom chip |
 |---|---|---|
 | Streamer | Ours | Ours |
 | DMA engine | PULP iDMA | PULP iDMA |
 | PCIe | Built into the FPGA | Licensed |
-| DRAM controller and pins | Supplied by the FPGA vendor | Licensed |
+| DDR5 controller and PHY (the circuit that drives the memory pins) | Built into the FPGA, on Versal Gen 2 | Licensed |
 
 ### Does iDMA fit the AWS F2 host interface?
 
@@ -71,6 +71,25 @@ enables.
 All copied data was correct. This tests iDMA against a simple memory model, not Amazon's
 own shell. Still to do: route its one port between PCIe and DRAM, read commands from the
 ring, and keep each transfer inside Amazon's 8 microsecond limit when the host is slow.
+
+### DDR5 stays behind one plain port
+
+The streamer reads memory through a standard AXI port, and never sees which memory is
+behind it. The same design can then use each of these in turn.
+
+| Where | Memory behind the port |
+|---|---|
+| Simulation | [Ramulator 2.1](https://github.com/CMU-SAFARI/ramulator2), open source, models DDR5 |
+| AWS F2 | HBM and DDR4 on the FPGA card |
+| AMD Alveo V80 | [32 GB of HBM and one 32 GB DDR4 DIMM](https://docs.amd.com/r/en-US/ds1013-v80/Summary) |
+| Our own card | Two 32 GB DDR5 DIMMs on an AMD Versal Gen 2 FPGA |
+
+AMD's built-in controller supports
+[standard DDR5 DIMMs](https://docs.amd.com/r/en-US/pg456-integrated-mc/Memory-Controller-Feature-Summary)
+at up to
+[6,400 MT/s](https://docs.amd.com/r/en-US/pg456-integrated-mc/Differences-between-DDRMC5C-DDRMC5E-and-DDRMC5X)
+on Versal Gen 2. One controller is 32 bits wide, plus error correction, and a DDR5 DIMM
+has two 32-bit halves. Two DIMMs therefore need four controllers.
 
 ### Direct transfers from other cards
 
@@ -96,6 +115,14 @@ These are peak figures from arithmetic at 1 GHz, before any overhead.
   so a few MB may be enough to hide the DRAM's delay. The timing model will choose the
   size. A larger SRAM still helps small collections that are searched again and again.
 - **Sizes that can grow:** DRAM channels, SRAM port width, and the number of search units.
+
+- **Expect about 92% of the peak rate.** [`card/dram/check.sh`](../card/dram/check.sh)
+  streams reads through DDR5-6400 in Ramulator and gets 94 of 102 GB/s. DRAM refresh takes
+  most of the rest. The full scan becomes 0.68 s, and the last column 16 ms.
+- **A server CPU has more memory bandwidth.** One
+  [AMD EPYC 9655](https://www.amd.com/en/products/processors/server/epyc/9005-series/amd-epyc-9655.html)
+  is rated at 614 GB/s. For a plain exact scan, this card takes work off the CPU and does
+  not beat it on raw speed.
 
 ## Room for other indexes
 

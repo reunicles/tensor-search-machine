@@ -196,7 +196,7 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 | `include/tsearch_kernel.h` | The search loop |
 | `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
 | `api/` | The host interface, with a plain C version to test programs without a card |
-| `card/` | The card's registers and commands, and a check of the DMA engine |
+| `card/` | The card's registers and commands, with checks of the DMA engine and the DDR5 speed |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
 ### Results so far
