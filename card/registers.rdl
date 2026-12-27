@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Registers of the tensor search card, in PCIe BAR 0. Draft 0.1.
+addrmap ts_card {
+  name = "Tensor search card";
+  desc = "The driver writes 64-byte commands to a ring in host memory and moves the
+          tail. The card fetches them, runs them in order, and moves the head.";
+  default regwidth = 64;
+  default accesswidth = 32;
+  default sw = r;
+  default hw = w;
+
+  reg { name = "Identity";
+        field { hw = na; desc = "Always 0x54534331, 'TSC1'"; } magic[31:0] = 32'h54534331;
+        field { hw = na; } version[47:32] = 16'h0001; } id @ 0x00;
+  reg { name = "Card memory in bytes"; field {} bytes[63:0]; } memory_size @ 0x08;
+  reg { name = "Sizes"; field { desc = "On-chip tile buffer in KiB"; } tile_kib[31:0];
+        field { desc = "Largest k"; } max_k[47:32]; } sizes @ 0x10;
+  reg { name = "Control";
+        field { sw = rw; hw = r; desc = "1 lets the card fetch commands"; } enable[0:0] = 0;
+        field { sw = rw; hw = r; singlepulse; desc = "Write 1 to reset the search units"; } reset_units[1:1] = 0; } control @ 0x18;
+  reg { name = "Status"; field { desc = "Commands are running"; } busy[0:0];
+        field { sw = rw; onwrite = woclr; hw = w; hwset; desc = "A command failed; the queue has stopped"; } error[1:1] = 0;
+        field { desc = "Reason for the error"; } error_code[15:8]; } status @ 0x20;
+  reg { name = "Command ring address in host memory";
+        field { sw = rw; hw = r; } low[31:0] = 0;
+        field { sw = rw; hw = r; } high[63:32] = 0; } ring_base @ 0x28;
+  reg { name = "Command ring size, as a power of two";
+        field { sw = rw; hw = r; } log2_entries[4:0] = 0; } ring_size @ 0x30;
+  reg { name = "Next command the driver will write";
+        field { sw = rw; hw = r; swmod; } index[31:0] = 0; } ring_tail @ 0x38;
+  reg { name = "Next command the card will run"; field {} index[31:0]; } ring_head @ 0x40;
+  reg { name = "Interrupt"; field { sw = rw; hw = r; desc = "1 raises an interrupt on SIGNAL and on errors"; } enable[0:0] = 0;
+      } interrupt @ 0x48;
+  reg count_t { field { sw = r; hw = na; counter; incrvalue = 1; } value[63:0] = 0; };
+  count_t cycles_busy @ 0x80;
+  count_t cycles_waiting_for_dram @ 0x88;
+  count_t cycles_waiting_for_multipliers @ 0x90;
+};
