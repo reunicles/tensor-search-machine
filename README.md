@@ -1,6 +1,7 @@
 # Tensor search machine
 
-**Status: draft spec, in review.** There is no simulator or hardware code here yet.
+**Status: spec written, simulator in progress.** There is no simulator or hardware
+code here yet.
 
 The machine finds the tensors most similar to a query among FP16 tensors of mixed
 shapes held in a 32 MB SRAM. It is a standard 64-bit RISC-V vector processor plus
@@ -15,6 +16,13 @@ row of the item, then add those up (MaxSim). With one row on each side this is a
 plain dot product.
 
     score(Q, T) = sum over rows q of Q ( max over rows t of T ( q · t ) )
+
+A **row** is one embedding, for example one word of a text or one patch of an image.
+The **row width** is how many numbers that embedding holds, and is set by the
+embedding model. A dot product pairs the numbers up one by one, so both rows need the
+same width.
+
+![One query of 4 rows by 128. Items of 1 and 6 rows with width 128 are scored. An item with width 192 is skipped](docs/rows-and-width.svg)
 
 - **Shapes:** a tensor is stored as rows of its last dimension. A 2 × 4 × 32 tensor
   becomes 8 rows of 32. Row counts can differ freely.
@@ -86,17 +94,17 @@ never stored. Only the best match per query row and the top-k list are kept.
   not fit, so items are scored in tiles of up to 32 rows. Reloading the query then
   takes about 20% of the port, more for items with fewer rows.
 
-## To confirm in review
+## Design choices
 
-| Choice | Proposed | Change it if |
+| Choice | Decision | What it means |
 |---|---|---|
-| Query rows to balance for | 8, which needs 512 FP16 multipliers | Typical queries have about 32 rows or more. A systolic array is then worth another look |
-| Item width different from the query | Skip the item | You want it cut or padded to fit |
-| Largest k | 32 in the sample search program, 128 in the instruction | You need longer result lists |
+| Query rows to balance for | 8, which needs 512 FP16 multipliers | A 32-row query runs as four groups of 8. A full 32 MB scan then takes about 1.05 ms |
+| Row width different from the query | Skip the item | Nothing is cut or padded to fit |
+| Largest k, the number of results a search returns | 128 | One top-k instruction keeps a list of up to 128 results. The sample program uses 32 or fewer |
 
 ## Next step
 
-After review, these instructions get written in [Sail](https://github.com/rems-project/sail),
+These instructions get written in [Sail](https://github.com/rems-project/sail),
 the language of the [official RISC-V model](https://github.com/riscv/sail-riscv), which
 builds into a simulator. C programs compiled with standard Clang or GCC run on it. The
 simulator checks results, not speed.

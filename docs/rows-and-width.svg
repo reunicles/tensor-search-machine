@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" role="img" aria-label="Row counts can differ, row width must match the query" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"><defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a887f"/></marker></defs>
+<rect width="760" height="300" fill="#fff"/>
+<text x="24" y="34" font-size="15" fill="#1a1a19" text-anchor="start" font-weight="600">Row counts can differ, row width must match the query</text>
+<text x="88" y="78" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Query</text>
+<text x="88" y="102" font-size="11.5" fill="#5c5b56" text-anchor="start">width 128</text>
+<path d="M88 114H200" fill="none" stroke="#8a887f" stroke-width="1.25" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="88" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="102" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="116" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="130" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="144" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="158" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="172" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="186" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="88" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="102" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="116" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="130" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="144" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="158" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="172" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="186" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="88" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="102" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="116" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="130" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="144" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="158" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="172" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="186" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="88" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="102" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="116" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="130" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="144" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="158" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="172" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="186" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<text x="256" y="78" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Item A</text>
+<text x="256" y="102" font-size="11.5" fill="#5c5b56" text-anchor="start">width 128</text>
+<path d="M256 114H368" fill="none" stroke="#8a887f" stroke-width="1.25" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="256" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="270" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="284" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="298" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="312" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="326" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="340" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="354" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<text x="256" y="228" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Scored</text>
+<text x="256" y="245" font-size="11.5" fill="#5c5b56" text-anchor="start">1 row</text>
+<text x="408" y="78" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Item B</text>
+<text x="408" y="102" font-size="11.5" fill="#5c5b56" text-anchor="start">width 128</text>
+<path d="M408 114H520" fill="none" stroke="#8a887f" stroke-width="1.25" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="408" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="422" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="436" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="450" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="464" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="478" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="492" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="506" y="124" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="408" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="422" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="436" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="450" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="464" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="478" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="492" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="506" y="138" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="408" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="422" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="436" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="450" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="464" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="478" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="492" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="506" y="152" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="408" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="422" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="436" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="450" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="464" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="478" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="492" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="506" y="166" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="408" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="422" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="436" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="450" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="464" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="478" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="492" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="506" y="180" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="408" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="422" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="436" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="450" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="464" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="478" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="492" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<rect x="506" y="194" width="14" height="14" fill="#d4e3f7" stroke="#2a78d6"/>
+<text x="408" y="228" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Scored</text>
+<text x="408" y="245" font-size="11.5" fill="#5c5b56" text-anchor="start">6 rows</text>
+<text x="560" y="78" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Item C</text>
+<text x="560" y="102" font-size="11.5" fill="#5c5b56" text-anchor="start">width 192</text>
+<path d="M560 114H728" fill="none" stroke="#8a887f" stroke-width="1.25" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="560" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="574" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="588" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="602" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="616" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="630" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="644" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="658" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="672" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="686" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="700" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="714" y="124" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="560" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="574" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="588" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="602" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="616" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="630" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="644" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="658" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="672" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="686" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="700" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="714" y="138" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="560" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="574" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="588" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="602" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="616" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="630" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="644" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="658" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="672" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="686" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="700" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<rect x="714" y="152" width="14" height="14" fill="#fff" stroke="#a8a69c"/>
+<text x="560" y="228" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">Skipped</text>
+<text x="560" y="245" font-size="11.5" fill="#5c5b56" text-anchor="start">3 rows, but the wrong width</text>
+<path d="M78 124V180" fill="none" stroke="#8a887f" stroke-width="1.25" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="68" y="156" font-size="11.5" fill="#5c5b56" text-anchor="end">4 rows</text>
+<path d="M228 64V236" stroke="#dddcd6"/>
+<text x="24" y="280" font-size="11.5" fill="#5c5b56" text-anchor="start">Each square stands for 16 numbers. Each line of squares is one row.</text>
+</svg>
