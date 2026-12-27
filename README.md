@@ -63,7 +63,7 @@ already saves the vector state needs no change.
 | Instruction | What it does |
 |---|---|
 | `ts.vfwbdot.vv vd, vs2, vs1` | Multiplies one row in `vs1` with each of 8 rows in a register group, and adds the 8 FP32 sums to `vd` |
-| `ts.vtopk.vfx vd, fs1, rs2` | Inserts score `fs1` with item id `rs2` into the best-first list in `vd`, and drops the last entry |
+| `ts.vtopk.vfx vd, fs1, rs2` | Updates the list of best items so far, held in `vd`. If the score in `fs1` makes the list, the item id in `rs2` goes in at its place, lower entries move down one, and a full list loses its worst entry |
 | `ts.ldshape rd, (rs1), rs2` | Loads an item's address into `rd` and its row count into `rd+1`. The row count is -1 if the width differs from `rs2` |
 
 - **Register groups:** the top two bits of the `vs2` field pick the group of 8 registers.
@@ -82,6 +82,65 @@ already saves the vector state needs no change.
 - **Why not the draft RISC-V batched dot product:** it covers BF16, FP8, FP32 and
   integers, but not FP16. All three instructions use opcode space that RISC-V
   reserves for custom extensions.
+
+## What the names mean
+
+`ts` stands for tensor search. The rest follows the RISC-V vector naming style.
+
+| Name | Parts |
+|---|---|
+| `ts.vfwbdot.vv` | **v**ector, **f**loating point, **w**idening (FP16 in, FP32 out), **b**atched (8 at once), **dot** product |
+| `ts.vtopk.vfx` | **v**ector, **top k** list |
+| `ts.ldshape` | **l**oa**d** the item's **shape** |
+
+The suffix gives the kinds of operand. `v` is a vector register, `f` is one
+floating-point number and `x` is one integer. So `.vv` means that both inputs are
+vectors. In `.vfx`, the list is a vector, the score is a float and the item id is an
+integer.
+
+## Example: scoring item B
+
+The query has 4 rows and item B has 6 rows, all 128 wide, as in the picture above. B
+has id 1. Item A, with id 0, has already scored 1.4.
+
+**1. `ts.ldshape`: where is B, and can it be compared?** It reads B's table entry and
+returns the address of B's first row and its row count, 6. B's width matches the
+query's 128. For item C, 192 wide, the count comes back as -1 and the program skips it.
+
+**2. `ts.vfwbdot.vv`: how well does each row of B match?** The query rows stay in
+registers. The program loads one row of B at a time, and the instruction compares it
+with all the query rows at once. It has room for 8, so 4 places are empty here. A
+register holds 64 numbers, so a row of 128 takes two instructions, and B takes 12.
+With made-up numbers, the results are:
+
+| | B1 | B2 | B3 | B4 | B5 | B6 | Best |
+|---|---|---|---|---|---|---|---|
+| q1 | 0.1 | **0.9** | 0.2 | 0.3 | 0.0 | 0.1 | 0.9 |
+| q2 | 0.2 | 0.1 | **0.8** | 0.1 | 0.3 | 0.2 | 0.8 |
+| q3 | 0.0 | 0.2 | 0.1 | 0.1 | **0.7** | 0.3 | 0.7 |
+| q4 | **0.6** | 0.1 | 0.2 | 0.4 | 0.1 | 0.5 | 0.6 |
+
+Standard vector instructions keep the best of each line and add them up:
+0.9 + 0.8 + 0.7 + 0.6 = 3.0. That is B's score.
+
+**3. `ts.vtopk.vfx`: does B make the list?** It gets the score 3.0 and the id 1. With
+room for three results:
+
+| Place | Before | After |
+|---|---|---|
+| 1 | item 0 (1.4) | **item 1 (3.0)** |
+| 2 | empty | item 0 (1.4) |
+| 3 | empty | empty |
+
+3.0 beats 1.4, so B takes first place and A moves down. If the list had been full, its
+last entry would have dropped off.
+
+**The intuition.** Each query row asks "does this item contain something like me?" The
+dot product measures how alike two rows are. Taking the best match lets each query row
+find its answer anywhere in the item, and the sum rewards items that answer every
+query row well. Each instruction takes over one repeated job: checking the shape once
+per item, comparing rows many times per item, and updating the list once per item.
+Nearly all the arithmetic is in the comparing, so that is where the 512 multipliers go.
 
 ## Search loop and tiling
 
