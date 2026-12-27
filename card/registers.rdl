@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Registers of the tensor search card, in PCIe BAR 0. Draft 0.1.
+// Registers of the tensor search card, in PCIe BAR 0. Draft 0.2.
 addrmap ts_card {
   name = "Tensor search card";
   desc = "The driver writes 64-byte commands to a ring in host memory and moves the
-          tail. The card fetches them, runs them in order, and moves the head.";
+          tail. The card fetches them, runs them in order, and moves the head.
+          Every card has the same registers: the simulator, each FPGA card and the chip.
+          Software reads the sizes, and never decides by the kind of card.";
   default regwidth = 64;
   default accesswidth = 32;
   default sw = r;
@@ -11,7 +13,8 @@ addrmap ts_card {
 
   reg { name = "Identity";
         field { hw = na; desc = "Always 0x54534331, 'TSC1'"; } magic[31:0] = 32'h54534331;
-        field { hw = na; } version[47:32] = 16'h0001; } id @ 0x00;
+        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0002;
+        field { hw = na; desc = "Changes when old software would break"; } major[63:48] = 16'h0000; } id @ 0x00;
   reg { name = "Card memory in bytes"; field {} bytes[63:0]; } memory_size @ 0x08;
   reg { name = "Sizes"; field { desc = "On-chip tile buffer in KiB"; } tile_kib[31:0];
         field { desc = "Largest k"; } max_k[47:32]; } sizes @ 0x10;
@@ -20,7 +23,9 @@ addrmap ts_card {
         field { sw = rw; hw = r; singlepulse; desc = "Write 1 to reset the search units"; } reset_units[1:1] = 0; } control @ 0x18;
   reg { name = "Status"; field { desc = "Commands are running"; } busy[0:0];
         field { sw = rw; onwrite = woclr; hw = w; hwset; desc = "A command failed; the queue has stopped"; } error[1:1] = 0;
-        field { desc = "Reason for the error"; } error_code[15:8]; } status @ 0x20;
+        field { desc = "Reason for the error"; } error_code[15:8];
+        field { desc = "The card has set up its own clocks and memory. The driver waits for this";
+        } ready[16:16]; } status @ 0x20;
   reg { name = "Command ring address in host memory";
         field { sw = rw; hw = r; } low[31:0] = 0;
         field { sw = rw; hw = r; } high[63:32] = 0; } ring_base @ 0x28;
@@ -31,6 +36,17 @@ addrmap ts_card {
   reg { name = "Next command the card will run"; field {} index[31:0]; } ring_head @ 0x40;
   reg { name = "Interrupt"; field { sw = rw; hw = r; desc = "1 raises an interrupt on SIGNAL and on errors"; } enable[0:0] = 0;
       } interrupt @ 0x48;
+  reg { name = "Search units"; field { desc = "Number of search units"; } units[15:0];
+        field { desc = "Multipliers in each unit"; } multipliers[31:16];
+        field { desc = "Bytes each unit reads per cycle"; } port_bytes[47:32]; } search_units @ 0x50;
+  reg { name = "Features this card has; 0 means absent"; field {} fp16[0:0]; field {} exact[1:1];
+        field { desc = "Reserved"; } ivf[2:2]; field { desc = "Reserved"; } graph[3:3]; } features @ 0x58;
+  reg { name = "Clock of the search units in kHz, to turn cycle counts into time";
+        field {} khz[31:0]; } clock @ 0x60;
+  reg { name = "Kind of card, for logs only";
+        desc = "1 simulator, 2 AWS F2, 3 Alveo V80, 4 our FPGA card, 5 small chip, 6 full chip.
+                Software must not change what it does because of this value.";
+        field {} platform[7:0]; } platform @ 0x68;
   reg count_t { field { sw = r; hw = na; counter; incrvalue = 1; } value[63:0] = 0; };
   count_t cycles_busy @ 0x80;
   count_t cycles_waiting_for_dram @ 0x88;

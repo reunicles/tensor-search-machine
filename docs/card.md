@@ -3,8 +3,8 @@
 **Status: draft.** The interface files below exist and are checked. No card hardware or
 driver exists yet.
 
-The first card holds 64 GB of DRAM, as two 32 GB DIMMs, and does exact search only. Data is loaded once and
-stays on the card. A GPU or CPU sends a query and gets back ids and scores.
+The first card holds 64 GB of DRAM, as two 32 GB DIMMs, and does exact search only. Data is
+loaded once and stays on the card. A GPU or CPU sends a query and gets back ids and scores.
 
 ![A host computer, GPU and network card reach the card's DMA engine over PCIe. Data goes to DRAM, is streamed to on-chip SRAM in tiles, and is scored by the search unit](card.svg)
 
@@ -24,7 +24,7 @@ The design should be small enough for one person to understand. Five rules follo
 
 | File | Defines | Checked by |
 |---|---|---|
-| [`api/tensor_search.h`](../api/tensor_search.h) | The calls a program makes, in the style of cuVS, with CUDA-like streams and events | `api/reference.c` implements it in plain C. `api/test_reference.py` compares 50 searches with NumPy |
+| [`api/tensor_search.h`](../api/tensor_search.h) | The calls a program makes, in the style of cuVS, with CUDA-like streams and events | `api/reference.c` implements it in plain C. `api/test_search.py` compares 50 searches with NumPy |
 | [`card/command.h`](../card/command.h) | The 64-byte commands the driver sends to the card | Layout checks when it compiles |
 | [`card/registers.rdl`](../card/registers.rdl) | The card's registers, in SystemRDL | PeakRDL generates the C header and the SystemVerilog register block |
 
@@ -36,6 +36,45 @@ tsSearchAsync(stream, index, &queries, k, NULL, ids, scores);         // returns
 tsEventRecord(stream, done);
 tsEventWait(done);
 ```
+
+## One software stack for every card
+
+The same driver, library and tests must run on the simulator, every FPGA card and the
+finished chip, so the software is ready before the chip arrives.
+
+- **The registers are the contract.** Every card has the ones in `card/registers.rdl` and
+  takes the commands in `card/command.h`. The driver waits for the `ready` bit, then reads
+  the number of search units, the largest k, the memory size and the features.
+- **Each card sets itself up.** Starting the clocks and training the DRAM is the job of the
+  card's own firmware, before it reports `ready`. The host driver never does it.
+- **The driver uses our own DMA engine everywhere.** It does not use the one in the AWS
+  shell or in the V80.
+- **One small file per card holds the rest:** the PCIe ids, which PCIe window holds the
+  registers, and how interrupts are routed. The driver does not branch on the kind of card
+  anywhere else.
+- **One test suite.** `api/test_search.py` calls only the public interface. Set
+  `TS_LIBRARY` to run the same searches on another library or card. It also passes with the
+  largest k cut to 32, the size of the small chip.
+
+| Runs on | How the driver reaches it | What it proves |
+|---|---|---|
+| Simulated card in QEMU | Simulated PCIe | Driver, library and error handling, on every change |
+| AWS F2 | PCIe | The same driver on real PCIe |
+| Alveo V80 | PCIe | Direct transfers with a GPU and a network card |
+| Our own card | PCIe | DDR5 and full speed |
+| Small chip | PCIe, through an FPGA board that the chip plugs into | The same driver on real silicon |
+
+The small chip has no PCIe of its own. It plugs into an FPGA board that has PCIe and
+memory. The board shows the host the standard registers and passes the work to the chip, so
+the driver does not change. The chip's design runs inside that FPGA first, in place of the
+chip.
+
+**The small chip goes to the foundry only after the full suite passes** on the simulated
+card, on AWS F2, and on the FPGA board running the chip's design. A short part of it must
+also pass in a simulation of the chip's final netlist. The parts no FPGA contains
+need their own tests: the chip's pins, clock generator and boot ROM, and on a full PCIe chip
+the licensed PCIe and DDR5 blocks. Those run in simulation with the supplier's models. A
+fault there can still need a firmware change after the chip arrives.
 
 ## Moving data
 

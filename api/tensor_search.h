@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Host interface to the tensor search card. Draft 0.1: names and layouts may change.
+// Host interface to the tensor search card. Draft 0.2: names and layouts may change.
 //
 // The data stays on the card. A program sends queries and gets back item ids and
 // scores. Streams and events work as in CUDA: work in one stream runs in order,
@@ -31,10 +31,17 @@ typedef struct tsEvent_s *tsEvent;
 typedef struct tsIndex_s *tsIndex;
 
 // ---------------------------------------------------------------- device
+// The same program and driver run on every card. Read the sizes here instead of
+// building them in, because an FPGA card and a chip differ only in these numbers.
+#define TS_INTERFACE_VERSION 0x00000002u  // major << 16 | minor
+
 typedef struct {
+  uint32_t interface_version; // of the card; a new major version is not compatible
+  uint32_t search_units;      // 0 if the library runs without a card
+  uint32_t multipliers;       // in each search unit
+  uint32_t max_k;             // largest k of one search
   uint64_t memory_bytes;      // DRAM on the card
   uint32_t tile_buffer_bytes; // on-chip SRAM
-  uint32_t max_k;             // largest k of one search
   uint32_t can_use_dmabuf;    // 1 if TS_MEM_DMABUF works in this system
 } tsDeviceInfo;
 

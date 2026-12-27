@@ -1,18 +1,29 @@
 #!/usr/bin/env python3
-"""Checks api/reference.c against a separate NumPy search. Needs NumPy and a C compiler."""
+"""Checks any library that implements tensor_search.h against a separate NumPy search.
+
+By default it builds and checks api/reference.c. Set TS_LIBRARY to the path of another
+library, such as the one for the card, to run the same searches there. Sizes that differ
+between cards, such as the largest k, are read from the device. Needs NumPy and, for the
+default, a C compiler."""
 import ctypes as C, os, subprocess, tempfile
 import numpy as np
 
 here = os.path.dirname(os.path.abspath(__file__))
-lib_path = os.path.join(tempfile.mkdtemp(), "libts.so")
-subprocess.check_call([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
-                       "-fPIC", "-shared", "-o", lib_path, here + "/reference.c", "-lm"])
+lib_path = os.environ.get("TS_LIBRARY")
+if not lib_path:
+    lib_path = os.path.join(tempfile.mkdtemp(), "libts.so")
+    subprocess.check_call([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                           "-fPIC", "-shared", "-o", lib_path, here + "/reference.c", "-lm"])
 ts = C.CDLL(lib_path)
 
 class Buffer(C.Structure):
     _fields_ = [("space", C.c_int), ("fd", C.c_int), ("address", C.c_uint64), ("bytes", C.c_uint64)]
 class Params(C.Structure):
     _fields_ = [("kind", C.c_int), ("format", C.c_int), ("metric", C.c_int), ("width", C.c_uint32)]
+class Info(C.Structure):
+    _fields_ = [("interface_version", C.c_uint32), ("search_units", C.c_uint32),
+                ("multipliers", C.c_uint32), ("max_k", C.c_uint32), ("memory_bytes", C.c_uint64),
+                ("tile_buffer_bytes", C.c_uint32), ("can_use_dmabuf", C.c_uint32)]
 class Queries(C.Structure):
     _fields_ = [("rows", Buffer), ("row_counts", C.c_void_p), ("count", C.c_uint32)]
 
@@ -40,10 +51,14 @@ def expected(query, items, k, allowed):
 rng = np.random.default_rng(1)
 dev, stream, event = C.c_void_p(), C.c_void_p(), C.c_void_p()
 ok(ts.tsDeviceOpen(0, C.byref(dev))); ok(ts.tsStreamCreate(dev, C.byref(stream))); ok(ts.tsEventCreate(dev, C.byref(event)))
+info = Info(); ok(ts.tsDeviceGetInfo(dev, C.byref(info)))
+assert info.interface_version >> 16 == 0, "this suite checks interface version 0.x"
+assert info.max_k > 0
 values = lambda rows, width: (rng.integers(-1024, 1025, (rows, width)) / 1024).astype(np.float16)
 
 checked = 0
 for width, max_rows, max_qrows, n, k in [(128, 12, 32, 60, 10), (768, 1, 1, 200, 10), (50, 5, 4, 40, 64), (64, 3, 8, 3, 128), (1, 2, 3, 90, 7)]:
+    k = min(k, info.max_k)
     params, index = Params(0, 0, 0, width), C.c_void_p()
     ok(ts.tsIndexCreate(dev, C.byref(params), C.byref(index)))
     items = []

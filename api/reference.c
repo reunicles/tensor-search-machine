@@ -30,7 +30,7 @@ tsStatus tsDeviceOpen(int ordinal, tsDevice *dev) {
 tsStatus tsDeviceClose(tsDevice dev) { free(dev); return TS_OK; }
 tsStatus tsDeviceGetInfo(tsDevice dev, tsDeviceInfo *info) {
   if (!dev || !info) return TS_ERROR_INVALID;
-  *info = (tsDeviceInfo){.max_k = MAX_K};  // no card, so no card memory
+  *info = (tsDeviceInfo){.interface_version = TS_INTERFACE_VERSION, .max_k = MAX_K};  // no card, so no card memory
   return TS_OK;
 }
 
