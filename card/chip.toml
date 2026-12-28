@@ -48,6 +48,7 @@ clock_reset  = { base = 0x1000_4000, bytes = 0x0000_1000 }
 card_registers = { base = 0x4000_0000, bytes = 0x0000_1000 }  # registers.rdl, also in PCIe BAR 0
 streamer     = { base = 0x4000_1000, bytes = 0x0000_1000 }
 dma          = { base = 0x4000_2000, bytes = 0x0000_1000 }
+queue        = { base = 0x4000_3000, bytes = 0x0000_1000 }  # commands, for the main firmware
 pcie_setup   = { base = 0x5000_0000, bytes = 0x0100_0000 }
 dram_setup   = { base = 0x5100_0000, bytes = 0x0100_0000 }
 sram         = { base = 0x8000_0000, bytes = 0x0200_0000 }
