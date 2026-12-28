@@ -50,8 +50,9 @@ cycle, and 8 lanes of 64 multipliers use each value 8 times, so both are fully b
 | 16 | 50% | 100% | 0.52 ms |
 | 32 | 25% | 100% | 1.05 ms |
 
-These are peak figures from arithmetic, not measurements. Loading the query, reading
-the item table and updating the top-k list come on top. The 32 MB holds about 21,800
+These are peak figures from arithmetic. The [timing model](docs/card.md#timing-model) runs
+real searches and gets less: 23% to 26% of the peak, or 43% to 55% with one more
+instruction, which is proposed. The 32 MB holds about 21,800
 vectors of width 768, or 131,000 rows of width 128.
 
 ## New instructions
@@ -193,10 +194,11 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 |---|---|
 | `sail/` | The machine-readable spec |
 | `include/tsearch.h` | The three instructions as C functions |
-| `include/tsearch_kernel.h` | The search loop |
+| `include/tsearch_kernel.h` | The search loop, written to be read |
+| `include/tsearch_tile.h` | The same search written for speed, for the card's firmware |
 | `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
 | `api/` | The host interface, with a plain C version to test programs without a card |
-| `card/` | The card's registers, commands and rules, with checks of the DMA engine, the DDR5 speed and a trial chip layout |
+| `card/` | The card's registers, commands and rules, with a timing model and checks of the DMA engine, the DDR5 speed and a trial chip layout |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
 ### Results so far

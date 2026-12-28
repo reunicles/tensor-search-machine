@@ -3,3 +3,4 @@ __pycache__/
 card/dma/build/
 card/dram/build/
 card/layout/build/
+card/timing/build/

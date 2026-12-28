@@ -1,0 +1,54 @@
+# The sizes and the memory map of the 12nm chip, for the timing model, the firmware and the
+# RTL. Draft. Sizes marked "assumed" are choices to check, not measurements.
+
+[clock]
+ghz = 1.0               # assumed until the RTL is synthesized for the 12nm process
+
+[core]
+issue = 1               # instructions started per cycle
+load_cycles = 3
+fp_cycles = 4
+mispredict_cycles = 5
+
+[vector]
+vlen = 1024
+multipliers = 512       # FP16: eight query rows by 64 elements
+vector_issue = 1        # vector instructions handed over per cycle
+queue = 16              # vector instructions waiting for their units
+dot_cycles = 8          # assumed: from reading the operands to the sum in its register
+fuse = 0                # 1: load a row, step the address and score it with one instruction
+
+[sram]
+bytes = 33554432
+banks = 8               # one access of 128 bytes per bank and cycle, lines take turns
+sram_cycles = 8         # assumed: from address to register
+
+[dram]                  # two DIMMs, from card/dram/check.sh
+base = "DDR5-4800"
+latency_ns = 120        # assumed: controller, PHY, DRAM and the way back
+refresh_ns = 3900
+[dram.peak_gbs]
+DDR5-4800 = 76.8
+DDR5-6400 = 102.4
+[dram.measured_gbs]
+DDR5-4800 = 70.3
+DDR5-6400 = 93.8
+
+# Addresses as the RISC-V core sees them. Proposed. Commands use card addresses, which start
+# at 0: a card address is a core address minus the base of dram.
+[map]
+boot_rom     = { base = 0x0001_0000, bytes = 0x0001_0000 }
+timer        = { base = 0x0200_0000, bytes = 0x0001_0000 }
+interrupts   = { base = 0x0c00_0000, bytes = 0x0400_0000 }
+uart         = { base = 0x1000_0000, bytes = 0x0000_1000 }
+gpio         = { base = 0x1000_1000, bytes = 0x0000_1000 }
+i3c          = { base = 0x1000_2000, bytes = 0x0000_1000 }
+spi_flash    = { base = 0x1000_3000, bytes = 0x0000_1000 }
+clock_reset  = { base = 0x1000_4000, bytes = 0x0000_1000 }
+card_registers = { base = 0x4000_0000, bytes = 0x0000_1000 }  # registers.rdl, also in PCIe BAR 0
+streamer     = { base = 0x4000_1000, bytes = 0x0000_1000 }
+dma          = { base = 0x4000_2000, bytes = 0x0000_1000 }
+pcie_setup   = { base = 0x5000_0000, bytes = 0x0100_0000 }
+dram_setup   = { base = 0x5100_0000, bytes = 0x0100_0000 }
+sram         = { base = 0x8000_0000, bytes = 0x0200_0000 }
+dram         = { base = 0x10_0000_0000, bytes = 0x10_0000_0000 }
