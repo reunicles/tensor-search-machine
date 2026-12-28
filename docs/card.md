@@ -26,10 +26,11 @@ The design should be small enough for one person to understand. Five rules follo
 |---|---|---|
 | [`api/tensor_search.h`](../api/tensor_search.h) | The calls a program makes, in the style of cuVS, with CUDA-like streams and events | `api/reference.c` implements it in plain C. `api/test_search.py` compares 50 searches with NumPy |
 | [`card/registers.rdl`](../card/registers.rdl), [`card/commands.rdl`](../card/commands.rdl) | The layout of the registers and of the 64-byte commands, in SystemRDL | PeakRDL builds the SystemVerilog register block, and the generated headers compile |
+| [`card/chip.toml`](../card/chip.toml) | The sizes and the memory map of the chip | `card/spec/generate.py` finds overlaps. The timing model reads the sizes |
 | [`card/spec/card.sail`](../card/spec/card.sail) | What the card does: start-up, command checks, the queue and errors, in Sail | [`card/spec/check.sh`](../card/spec/check.sh), below |
 
-These are sources. `card/command.h`, `card/registers.h` and `card/spec/layout.sail` are
-generated from them by `card/spec/generate.py`, so C code and the Sail spec cannot disagree
+These are sources. `card/command.h`, `card/registers.h`, `card/chip.h` and
+`card/spec/layout.sail` are generated from them by `card/spec/generate.py`, so C code and the Sail spec cannot disagree
 about a layout.
 
 `check.sh` takes a few seconds and does four things:
@@ -43,7 +44,7 @@ about a layout.
 4. It turns the rules into SystemVerilog, which can sit beside the RTL in simulation and
    check each step.
 
-Not in the spec yet: the checks on id tables and filter bits during a search, and speed.
+Speed is not in the spec. The timing model below predicts it.
 
 A search looks like this. With one row per item and per query it is a plain vector search.
 
@@ -284,30 +285,111 @@ GPIO](https://github.com/lowRISC/opentitan) from OpenTitan, a
 PCIe, memory and JTAG come with a bought card. AWS F2 gives no physical access, so debugging
 there goes over the network, and the firmware log must also be readable through the driver.
 
-## Memory sets the speed
+## Timing model
 
-These are peak figures from arithmetic at 1 GHz, before any overhead.
+[`card/timing/check.sh`](../card/timing/check.sh) predicts how fast one search unit runs. It
+takes about 15 seconds and works in four steps:
 
-| Memory | Bandwidth | 64 GB scan, 8 query rows | 64 GB scan, 32 query rows | 1 million vectors of width 768, one query |
+1. It compiles the real search loops and runs them on Spike.
+2. It compares their answers with NumPy.
+3. It feeds every instruction to a cycle model of the core, the vector unit, the SRAM and the
+   streamer. The sizes come from `card/chip.toml`.
+4. It prints the tables below, for several clocks, SRAM sizes and memory speeds.
+
+The model matches eight cycle counts worked out by hand. For plain reads it gives the DRAM
+rate that Ramulator measured, or 128 bytes per cycle when the DRAM is faster. **It is not yet
+checked against RTL,** and it assumes that the program and the item table are always at hand.
+
+### The first program was slow
+
+GB/s of items searched by one unit at 1 GHz with DDR5-4800, which delivers 70 GB/s:
+
+| Search | First loop | Fast loop | Fast loop with load-and-score |
+|---|---|---|---|
+| A. One query, width 768, one-row items | 14 | 33 | 70 |
+| B. Eight such queries at once | not written | 29 | 55 |
+| C. 8 x 128 query, items of 20 to 180 rows | 13 | 30 | 53 |
+| D. 32 x 128 query, items of 20 to 180 rows | 3.2 | 7.7 | 14 |
+| E. 32 x 128 query, items of 1,030 rows | 3.0 | 8.0 | 16 |
+
+- **The first loop** spends about 12 instructions on each 128 bytes. A simple core starts one
+  instruction per cycle, so the memory port waits.
+- **The fast loop,** [`include/tsearch_tile.h`](../include/tsearch_tile.h), spends three: load a
+  row, step the address, score it. It gives the same results.
+- **Load-and-score is a proposed fourth instruction** that does those three at once. The model
+  treats the three as one. It is not in the instruction spec yet. A core that starts two
+  instructions per cycle, the other way to gain speed, reaches only 46 to 59 GB/s on A to C.
+
+### How much SRAM the search needs
+
+GB/s with load-and-score, by the SRAM that holds items:
+
+| Search | 64 KiB | 128 KiB | 256 KiB | 512 KiB | 1 MiB | 2 MiB |
+|---|---|---|---|---|---|---|
+| A | 49 | 70 | 70 | 70 | 70 | 70 |
+| C | 53 | 53 | 53 | 53 | 53 | 53 |
+| E | too small | too small | too small | 16 | 16 | 16 |
+
+- **512 KiB per unit is enough for these searches,** also with DDR5-6400, and with a DRAM delay
+  of 500 ns instead of 120. A query of more than eight rows reads each item several times, so
+  the whole item should fit. A larger item can be searched in parts.
+- **2 MiB per unit leaves room** for the program, the query, the item table and the results.
+- **Items that are already in SRAM are hardly faster.** At 1 GHz, the search unit is the
+  limit: A gets 70 GB/s either way, and C gets 55 instead of 53.
+
+### Time to scan 64 GB
+
+Seconds with load-and-score, at 1 GHz:
+
+| Search | 1 unit, DDR5-4800 | 2 units | 4 units | 1 unit, DDR5-6400 | 2 units | 4 units |
+|---|---|---|---|---|---|---|
+| A | 0.92 | 0.92 | 0.92 | 0.91 | 0.69 | 0.69 |
+| B | 1.2 | 0.92 | 0.92 | 1.2 | 0.69 | 0.69 |
+| C | 1.2 | 0.91 | 0.91 | 1.2 | 0.68 | 0.68 |
+| D | 4.5 | 2.3 | 1.1 | 4.5 | 2.3 | 1.1 |
+| E | 4.0 | 2.0 | 1.0 | 4.0 | 2.0 | 1.0 |
+
+Several units are not simulated together. Each has its own SRAM and scans its own part of the
+items, so the table multiplies one unit's speed, up to what the DRAM delivers. One unit alone
+cannot use DDR5-6400.
+
+**Speed follows the clock.** At 0.6 GHz, which the [trial layout](#trial-layout) reached
+without tuning, one unit falls to 42 GB/s on A and 33 GB/s on C.
+
+**Two delays are assumed:** 8 cycles to multiply and add, and 8 cycles to read the SRAM. If the
+first becomes 12, C falls from 53 to 45 GB/s.
+
+### Work for the power estimate
+
+One unit with load-and-score, billions per second at 1 GHz:
+
+| Search | FP16 multiply and add | SRAM accesses of 128 bytes | Register accesses of 128 bytes | Watts for this work |
 |---|---|---|---|---|
-| **Our card: two DDR5-4800 DIMMs, each on its own channel** | 77 GB/s | 0.83 s | 2.0 s | 20 ms |
-| The same with DDR5-6400, if a faster memory block can be licensed | 102 GB/s | 0.63 s | 2.0 s | 15 ms |
-| HBM, limited by our 128 GB/s port | 128 GB/s | 0.50 s | 2.0 s | 12 ms |
+| A | 243 | 1.1 | 6.0 | 1.1 to 3.1 |
+| C | 213 | 1.0 | 5.4 | 1.0 to 2.8 |
+| E | 280 | 0.8 | 6.9 | 1.2 to 2.9 |
+
+The watts use [published energies per operation](https://www.cs.cmu.edu/~18742/papers/Jouppi2021.pdf)
+at 7nm for the low figure and at 45nm for the high one. 12nm lies between them. **This is not
+the chip's power.** It leaves out the clock tree, leakage, control logic, and the PCIe and DDR5
+blocks. Those two blocks need figures from their suppliers. As a guide, each picojoule per bit
+costs 0.6 W on DDR5-4800 at full speed, and 0.26 W on PCIe Gen4 x8 in both directions.
+
+## Memory sets the limit
+
+| Memory | Rated | Streaming in Ramulator | Shortest 64 GB scan |
+|---|---|---|---|
+| **Our card: two DDR5-4800 DIMMs, each on its own channel** | 77 GB/s | 70 GB/s | 0.91 s |
+| The same with DDR5-6400, if a faster memory block can be licensed | 102 GB/s | 94 GB/s | 0.68 s |
 
 - **4,800 MT/s is the base case for the chip.** The
   [DDR5 block we found for TSMC's 12nm process](https://design-reuse.com/sip/ddr5-ddr4-lpddr5-combo-phy-ip-4800mbps-silicon-proven-in-tsmc-12ffc-ip-50264)
   is listed at that speed and as proven in silicon. The FPGA card can run DDR5 at 6,400.
 - **Queries should share a scan.** Query rows are scored eight at a time. One pass over the
   data can answer eight single-row queries from different agents.
-- **The SRAM may not need to be 32 MB.** In a scan each tile is used once and replaced,
-  so a few MB may be enough to hide the DRAM's delay. The timing model will choose the
-  size. It matters more at 12nm, where 32 MB could take nearly half of the chip (a rough
-  estimate). A larger SRAM still helps small collections that are searched again and again.
-- **Sizes that can grow:** DRAM channels, SRAM port width, and the number of search units.
-- **Expect about 92% of the peak rate.** [`card/dram/check.sh`](../card/dram/check.sh)
-  streams reads through both DIMMs in Ramulator. At 4,800 MT/s it gets 70 of 77 GB/s, so the
-  full scan becomes 0.91 s and the last column 22 ms. At 6,400 MT/s it gets 94 of 102 GB/s,
-  or 0.68 s and 16 ms. DRAM refresh takes most of the rest.
+- **Sizes that can grow:** DRAM channels, and the number of search units.
+- **DRAM refresh takes most of the missing 8%.** [`card/dram/check.sh`](../card/dram/check.sh)
+  streams reads through both DIMMs in Ramulator.
 - **A server CPU has more memory bandwidth.** One
   [AMD EPYC 9655](https://www.amd.com/en/products/processors/server/epyc/9005-series/amd-epyc-9655.html)
   is rated at 614 GB/s. For a plain exact scan, this card takes work off the CPU and does

@@ -47,3 +47,12 @@ function a_unit_reset_is_reported(c : card) -> bool =
 $property
 function a_failed_start_never_becomes_ready(c : card, worked : bool) -> bool =
   c.stage != FAILED | not_bool(is_ready(start_up_step(c, worked)))
+
+// Once a segment has passed its check, every entry of its two tables is in card memory.
+$property
+function segment_tables_stay_in_card_memory(c : card, items : bits(64), ids : bits(64),
+                                            count : bits(32), i : bits(32)) -> bool =
+  check_segment(c, items, ids, count) != E_none | unsigned(i) >= unsigned(count)
+  | (unsigned(items) + unsigned(i) * 16 + 16 <= unsigned(c.memory_size)
+     & (ids == 0x0000000000000000
+        | unsigned(ids) + unsigned(i) * 8 + 8 <= unsigned(c.memory_size)))

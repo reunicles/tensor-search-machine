@@ -82,7 +82,7 @@ function check_copy(c : card, cmd : command) -> error =
   then E_none else E_bad_card_address
 
 // The lists that the command points to directly. What those lists point to is checked by
-// check_item and by the same range rule while the search reads them.
+// check_segment, check_filter and check_item while the search runs.
 function check_search(c : card, cmd : command) -> error =
   if cmd.flags != 0x0000 | cmd.k == 0x00000000 | unsigned(cmd.k) > unsigned(c.max_k)
    | cmd.bytes == 0x0000000000000000 | cmd.bytes[0 .. 0] == 0b1 then E_bad_command
@@ -99,7 +99,23 @@ function check_command(c : card, cmd : command) -> error = match decode_operatio
   None() => E_bad_command,
 }
 
-// ---- One item of a search ----
+// ---- While a search runs ----
+
+// The item table and the id table of a segment, checked whole when the search reaches the
+// segment. ids is 0 if the caller has no ids of its own.
+function check_segment(c : card, items : bits(64), ids : bits(64), count : bits(32)) -> error =
+  if in_card_memory(c, items, unsigned(count) * 16)
+   & (ids == 0x0000000000000000 | in_card_memory(c, ids, unsigned(count) * 8))
+  then E_none else E_bad_card_address
+
+// The filter bits are read as 32-bit words, each one checked when an item needs it. allowed
+// is 0 if there is no filter.
+function check_filter(c : card, allowed : bits(64), number : bits(32)) -> error =
+  if allowed == 0x0000000000000000 then E_none
+  else {
+    let word = unsigned(allowed) + unsigned(number[31 .. 5]) * 4;
+    if word + 4 <= unsigned(c.memory_size) then E_none else E_bad_card_address
+  }
 
 enum item_action = { SCORE, SKIP, BAD_ADDRESS }
 

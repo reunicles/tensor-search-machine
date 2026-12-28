@@ -3,6 +3,9 @@
 // result with a plain C search. Tensors of rank 3 or more are treated as
 // (product of leading dimensions) rows of the last dimension.
 #include "common.h"
+#ifdef __clang__  // GCC 14 crashes on these loops
+#include "tsearch_tile.h"
+#endif
 
 #define MAX_ITEMS 96
 #define POOL (256 * 1024)
@@ -40,6 +43,27 @@ static __attribute__((noinline)) float plain_rvv_score(const _Float16 *q, uint32
   }
   return sum;
 }
+
+#ifdef __clang__
+// The faster loops in tsearch_tile.h must give the same lists, bit for bit. got is the list
+// of ts_search. The batch loop runs with each query row as a query of its own.
+static __attribute__((noinline)) int fast_loops_agree(const ts_query *q, const scenario *s,
+                                                      const int64_t *got) {
+  static int64_t fast[8 * 32], alone[32];
+  int ok = 1;
+  ts_search_maxsim(q, items, s->count, fast, s->k);
+  for (uint32_t i = 0; i < s->k; i++) ok &= fast[i] == got[i];
+  ts_query some = *q;
+  some.rows = q->rows < 8 ? q->rows : 8;
+  ts_search_batch(&some, items, s->count, fast, s->k);
+  for (uint32_t r = 0; r < some.rows; r++) {
+    ts_query one = ts_query_pack(query + r * s->width, 1, s->width, packed);
+    ts_search(&one, items, s->count, alone, s->k);
+    for (uint32_t i = 0; i < s->k; i++) ok &= fast[r * s->k + i] == alone[i];
+  }
+  return ok;
+}
+#endif
 
 // Between -1 and 1, or now and then an infinity or NaN.
 static _Float16 random_value(uint32_t special_pct) {
@@ -91,6 +115,10 @@ static int run(const scenario *s, unsigned index) {
   for (uint32_t i = 0; i < n && ok; i++)
     ok = ts_entry_score(got[i]) == score[i] && ts_entry_id(got[i]) == ids[i];
   for (uint32_t i = 0; i < n; i++) record(got[i]);
+
+#ifdef __clang__
+  if (__riscv_vsetvlmax_e8m1() == 128) ok &= fast_loops_agree(&q, s, got);
+#endif
 
   uint64_t plain = instret();
   for (uint32_t i = 0; i < s->count; i++)

@@ -92,6 +92,12 @@ static void check_one_card(void) {
   EXPECT(check_item(card, 1536, 0, 1, 768) == SCORE);
   EXPECT(check_item(card, 1536, memory, 1, 512) == SKIP);
   EXPECT(check_item(card, 1536, memory - 1535, 1, 768) == BAD_ADDRESS);
+  EXPECT(check_segment(card, memory - 32, 0, 2) == E_none);
+  EXPECT(check_segment(card, memory - 32, 0, 3) == E_bad_card_address);
+  EXPECT(check_segment(card, 0, memory - 15, 2) == E_bad_card_address);
+  EXPECT(check_filter(card, 0, 0xffffffff) == E_none);
+  EXPECT(check_filter(card, memory - 8, 63) == E_none);
+  EXPECT(check_filter(card, memory - 8, 64) == E_bad_card_address);
 
   // The counters wrap at 2^32, and the ring slot at the ring size.
   card.log2_entries = 5;

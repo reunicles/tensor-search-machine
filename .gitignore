@@ -9,3 +9,4 @@ driver/.*
 driver/modules.order
 driver/Module.symvers
 card/layout/build/
+card/timing/build/

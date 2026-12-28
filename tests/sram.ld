@@ -16,6 +16,7 @@ SECTIONS
   .data : { __global_pointer$ = . + 0x800; *(.sdata .sdata.*) *(.data .data.*) } >sram
   .bss (NOLOAD) : { *(.sbss .sbss.* .scommon) *(.bss .bss.[!m]* COMMON) } >sram
   .stack (NOLOAD) : ALIGN(16) { . += 256K; _stack = .; . += 128K; } >sram
+  .stream 0x81000000 : { *(.stream) } >sram   /* card/timing only */
   .bss.mmio.htif (NOLOAD) : { *(.bss.mmio.htif) } >htif
   /DISCARD/ : { *(.note.*) *(.eh_frame*) *(.comment) }
 }
