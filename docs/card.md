@@ -49,8 +49,8 @@ finished chip, so the software is ready before the chip arrives.
   card's own firmware, before it reports `ready`. The host driver never does it.
 - **The driver uses our own DMA engine everywhere.** It does not use the one in the AWS
   shell or in the V80.
-- **One small file per card holds the rest:** the PCIe ids, which PCIe window holds the
-  registers, and how interrupts are routed. The driver does not branch on the kind of card
+- **One small file per card holds the rest:** the PCIe ids, which PCIe windows hold the
+  registers and the card memory, and how interrupts are routed. The driver does not branch on the kind of card
   anywhere else.
 - **One test suite.** `api/test_search.py` calls only the public interface. Set
   `TS_LIBRARY` to run the same searches on another library or card. It also passes with the
@@ -125,11 +125,20 @@ checks every burst against
 full-width beats, incrementing bursts, no crossing of a 4 KB boundary, and contiguous byte
 enables.
 
-| Memory delay | Random stalls | Copies | Rule violations | Bytes per cycle, of 64 |
-|---|---|---|---|---|
-| 20 cycles | None | 400, random sizes and addresses | 0 | 60.4 |
-| 20 cycles | 40% | 400, random sizes and addresses | 0 | 31.5 |
-| 250 cycles | None | 100, 64 KB each | 0 | 62.7 |
+| Read delay | Write delay | Random stalls | Copies | Longest read | Rule violations | Bytes per cycle, of 64 |
+|---|---|---|---|---|---|---|
+| 20 cycles | 20 cycles | None | 400, random sizes and addresses | 4 KB | 0 | 60.4 |
+| 20 cycles | 20 cycles | 40% | 400, random sizes and addresses | 4 KB | 0 | 31.5 |
+| 250 cycles | 250 cycles | None | 100, 64 KB each | 4 KB | 0 | 62.7 |
+| 500 cycles | 25 cycles | None | 200, 64 KB each | 512 bytes | 0 | 56.8 |
+| 500 cycles | 500 cycles | None | 200, 64 KB each | 512 bytes | 0 | 33.9 |
+
+**The engine must keep at least 64 reads of 512 bytes in flight.** PCIe devices usually
+allow 512 bytes per read, and a read can take 2 microseconds, which is 500 cycles at
+250 MHz. The fourth row is that case, copying into the card: 56.8 bytes per cycle is
+14.2 GB/s, about what a Gen4 x8 link carries. The last row is slower because iDMA counts a
+read as in flight until its data has been written, so a slow target needs 128. Copies
+between the card and PCIe have card memory on one side, so they do not need that.
 
 All copied data was correct. This tests iDMA against a simple memory model, not Amazon's
 own shell. Still to do: route its one port between PCIe and DRAM, read commands from the
@@ -156,8 +165,27 @@ has two 32-bit halves. Two DIMMs therefore need four controllers.
 
 ### Direct transfers from other cards
 
-A network card already has its own DMA engine. If our card exposes its memory as a PCIe
-window, the network card can write documents straight into it. Direct transfers depend on
+Documents arrive by RDMA: the server's network card writes them straight into our card.
+Queries and results move by DMA: our card's engine reads and writes the local GPU's memory.
+The [test board spec](https://claude.ai/artifact/4aXQHtbe77VBmdaHuDz5Z9) describes both
+paths. They need these additions, which are **proposed until that spec is reviewed**:
+
+| Addition | Where | Why |
+|---|---|---|
+| A second PCIe window over all 64 GB of card memory | `card_window` register | The network card writes here |
+| A 256 MB setting for it, chosen at start-up | Start-up pins, read back in `card_window` | Some servers cannot map 64 GB. Loading then goes through host memory |
+| A read through the window returns only after all earlier writes are visible to the DMA engine and the streamer | Rule in `card/registers.rdl` | The network card reads back once to know its data has arrived |
+| A flag for each side of COPY that is a PCIe address | `flags` in `card/command.h` | The engine cannot tell card and PCIe addresses apart by value |
+| A feature bit, and an error code for a device that stops answering | `direct_copy` and `error_code` | A GPU can disappear in the middle of a copy |
+
+The window is BAR 2 on our own cards. On AWS F2 it has to be BAR 4, because Amazon's shell
+uses BAR 2 itself.
+
+**The error code covers reads only.** PCIe does not confirm writes, so the card cannot see
+that a GPU has stopped accepting results. The driver has to learn that from the GPU's own
+driver.
+
+Direct transfers depend on
 the server: Linux allows them below one PCIe switch, and across root ports only on
 hardware it lists as safe.
 
@@ -182,7 +210,7 @@ terms: only the performance counters exist, as registers in the spec.
 | I2C/I3C | Reading each DIMM's size and timing, and its temperature | Required |
 | JTAG | Stopping and stepping the RISC-V core, and reading memory | Required |
 | UART | The firmware's log, even when PCIe is down | Required |
-| GPIO, 8 pins | Start-up mode, status lights, and triggers for lab equipment | Required |
+| GPIO, 8 pins | Start-up mode, status lights, lab triggers and warnings, listed below | Required |
 | PCIe side signals | Slot reset, reference clock, and SMBus for health readings by the server | Proposed |
 | Power control and sensors | Voltage and temperature, and shutdown if the card is too hot | Proposed |
 | PCIe and DDR5 loopback | Tuning the fast links in the lab, with a readout of signal quality | Proposed |
@@ -193,6 +221,16 @@ terms: only the performance counters exist, as registers in the spec.
 
 **JTAG and UART must work when PCIe does not.** They may not depend on PCIe, DDR5 or the
 flash. **JTAG is locked on cards that leave the lab,** because it can read stored data.
+
+The test board assigns the GPIO pins like this, also proposed until its review:
+
+| GPIO | Use |
+|---|---|
+| 0, 1 | Start-up mode: normal, wait for JTAG, backup firmware, or 256 MB memory window |
+| 2, 3 | Status lights: alive, fault |
+| 4, 5 | Trigger in and trigger out, for lab equipment |
+| 6 | Temperature warning from the board controller |
+| 7 | Slow down now, from the slot's power brake signal |
 
 Open source blocks exist for the slow ones: [UART, SPI, I2C and
 GPIO](https://github.com/lowRISC/opentitan) from OpenTitan, a
@@ -221,6 +259,7 @@ pins. The slow interfaces fit and leave 24 for the link to the FPGA board.
 
 One possible link uses 22 of those: 8 data pins each way, plus a clock and two control pins
 each way. At 50 MHz it moves 50 MB/s in each direction. Scan shares the JTAG and GPIO pins.
+Its four GPIO pins would be the two start-up pins and the two triggers.
 The small chip has no PCIe or DDR5, so it has none of their side signals or loopback.
 
 ## Memory sets the speed

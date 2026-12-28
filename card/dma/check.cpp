@@ -4,7 +4,10 @@
 // issues is checked against the published PCIM rules, and the final memory is
 // compared with a plain memmove of the same copies.
 //
-// Usage: check <latency in cycles> <stall percent> <copies> <0 = random, 1 = 64 KB aligned>
+// Usage: check <read delay> <write delay> <stall percent> <copies> <blocks> <reads>
+//   delays in cycles, from a request to its answer
+//   blocks 0 = random sizes and addresses, 1 = 64 KB aligned
+//   reads  0 = up to 4 KB, 1 = at most 512 bytes, as PCIe usually allows
 
 #include "Vdma.h"
 #include "verilated.h"
@@ -34,13 +37,15 @@ struct Burst {
 };
 
 int main(int argc, char **argv) {
-    if (argc != 5) {
-        std::fprintf(stderr, "usage: check <latency> <stall %%> <copies> <aligned 0|1>\n");
+    if (argc != 7) {
+        std::fprintf(stderr, "usage: see the top of check.cpp\n");
         return 2;
     }
-    const int latency = std::atoi(argv[1]), stall = std::atoi(argv[2]);
-    const int copies = std::atoi(argv[3]);
-    const bool aligned = std::atoi(argv[4]);
+    const int read_delay = std::atoi(argv[1]), write_delay = std::atoi(argv[2]);
+    const int stall = std::atoi(argv[3]);
+    const int copies = std::atoi(argv[4]);
+    const bool aligned = std::atoi(argv[5]);
+    const bool short_reads = std::atoi(argv[6]);
 
     std::srand(1);
     auto go = [&] { return std::rand() % 100 >= stall; };
@@ -52,6 +57,7 @@ int main(int argc, char **argv) {
     std::set<std::string> violations;
     long bursts = 0, bytes = 0, cycle = 0;
     int longest = 0;
+    size_t most_reads = 0;               // reads waiting for data at the same time
     auto check_burst = [&](const std::string &channel, const Burst &b, int size, int type) {
         bursts++;
         longest = std::max(longest, b.last_beat + 1);
@@ -71,6 +77,8 @@ int main(int argc, char **argv) {
     dma.rsp_ready_i = 1;
     dma.req_last_i = 1;
     dma.req_src_burst_i = dma.req_dst_burst_i = kIncr;
+    dma.req_src_reduce_len_i = short_reads;
+    dma.req_src_max_llen_i = 3;          // 2^3 beats of 64 bytes
 
     std::deque<Burst> reads, writes;
     std::deque<long> acks;               // cycle at which each write response is due
@@ -114,11 +122,14 @@ int main(int argc, char **argv) {
         const bool new_write = dma.axi_aw_valid_o && dma.axi_aw_ready_i;
         const bool new_data = dma.axi_w_valid_o && dma.axi_w_ready_i;
         const bool finished = dma.rsp_valid_o;
-        const Burst read{dma.axi_ar_addr_o, dma.axi_ar_len_o, dma.axi_ar_id_o, cycle + latency};
+        const Burst read{dma.axi_ar_addr_o, dma.axi_ar_len_o, dma.axi_ar_id_o, cycle + read_delay};
         const Burst write{dma.axi_aw_addr_o, dma.axi_aw_len_o, dma.axi_aw_id_o, cycle};
 
         if (finished && dma.rsp_error_o) violations.insert("engine reported an error");
-        if (new_read) check_burst("read", read, dma.axi_ar_size_o, dma.axi_ar_burst_o);
+        if (new_read) {
+            check_burst("read", read, dma.axi_ar_size_o, dma.axi_ar_burst_o);
+            if (short_reads && read.last_beat > 7) violations.insert("read: longer than 512 bytes");
+        }
         if (new_write) {
             check_burst("write", write, dma.axi_aw_size_o, dma.axi_aw_burst_o);
             if (dma.axi_aw_atop_o) violations.insert("write: atomic operation");
@@ -142,7 +153,7 @@ int main(int argc, char **argv) {
             if (write_beat++ == b.last_beat) {
                 writes.pop_front();
                 write_beat = 0;
-                acks.push_back(cycle + latency);
+                acks.push_back(cycle + write_delay);
             }
         }
 
@@ -167,15 +178,16 @@ int main(int argc, char **argv) {
             acks.pop_front();
         }
         if (new_read) reads.push_back(read);
+        most_reads = std::max(most_reads, reads.size());
         if (new_write) writes.push_back(write);
         if (finished) done++;
     }
 
     const bool same = memory == expected;
-    std::printf("latency %3d, stall %2d%%: %d of %d copies, data %s, %ld bursts (longest %d beats), "
-                "%zu rule violations, %.1f of 64 bytes per cycle\n",
-                latency, stall, done, copies, same ? "correct" : "WRONG", bursts, longest,
-                violations.size(), double(bytes) / cycle);
+    std::printf("delay %d/%d, stall %2d%%: %d of %d copies, data %s, %ld bursts (longest %d beats), "
+                "up to %zu reads in flight, %zu rule violations, %.1f of 64 bytes per cycle\n",
+                read_delay, write_delay, stall, done, copies, same ? "correct" : "WRONG", bursts, longest,
+                most_reads, violations.size(), double(bytes) / cycle);
     for (const auto &v : violations) std::printf("  %s\n", v.c_str());
     return same && done == copies && violations.empty() ? 0 : 1;
 }

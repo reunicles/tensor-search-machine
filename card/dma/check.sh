@@ -22,6 +22,9 @@ verilator --cc --exe --build -j 2 -O3 -Wno-fatal -Wno-lint -Wno-UNOPTFLAT \
     -GDataWidth=512 -GAddrWidth=64 -GNumAxInFlight=64 \
     --Mdir "$work/sim" -o check -f "$work/idma.f" "$here/check.cpp" > "$work/build.log" 2>&1
 
-"$work/sim/check" 20 0 400 0      # random sizes and addresses
-"$work/sim/check" 20 40 400 0     # the same, with random stalls
-"$work/sim/check" 250 0 100 1     # 64 KB blocks at a 1 us delay (250 MHz)
+# Delays are read/write in cycles. At 250 MHz, 500 cycles is 2 us.
+"$work/sim/check" 20 20 0 400 0 0      # random sizes and addresses
+"$work/sim/check" 20 20 40 400 0 0     # the same, with random stalls
+"$work/sim/check" 250 250 0 100 1 0    # 64 KB blocks, 1 us on both sides
+"$work/sim/check" 500 25 0 200 1 1     # from PCIe to the card, 512 bytes a read
+"$work/sim/check" 500 500 0 200 1 1    # from PCIe to PCIe, 512 bytes a read

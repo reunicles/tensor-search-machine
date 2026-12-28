@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Host interface to the tensor search card. Draft 0.2: names and layouts may change.
+// Host interface to the tensor search card. Draft 0.3: names and layouts may change.
 //
 // The data stays on the card. A program sends queries and gets back item ids and
 // scores. Streams and events work as in CUDA: work in one stream runs in order,
@@ -33,7 +33,7 @@ typedef struct tsIndex_s *tsIndex;
 // ---------------------------------------------------------------- device
 // The same program and driver run on every card. Read the sizes here instead of
 // building them in, because an FPGA card and a chip differ only in these numbers.
-#define TS_INTERFACE_VERSION 0x00000002u  // major << 16 | minor
+#define TS_INTERFACE_VERSION 0x00000003u  // major << 16 | minor
 
 typedef struct {
   uint32_t interface_version; // of the card; a new major version is not compatible
@@ -63,7 +63,10 @@ typedef struct {
 
 tsStatus tsMemAlloc(tsDevice dev, uint64_t bytes, tsBuffer *out);  // on the card
 tsStatus tsMemFree(tsDevice dev, tsBuffer buffer);
-// Lets another PCIe device, such as a network card, write into card memory.
+// Lets another PCIe device, such as a network card, write into card memory. After the
+// last write, the device must read back a few bytes before the data is used: the message
+// that says it has finished can arrive before the data does.
+// TS_ERROR_NOT_SUPPORTED if the buffer lies outside the card's PCIe window.
 tsStatus tsMemExport(tsDevice dev, tsBuffer buffer, int *dmabuf_fd);
 tsStatus tsMemCopyAsync(tsStream stream, tsBuffer to, tsBuffer from, uint64_t bytes);
 

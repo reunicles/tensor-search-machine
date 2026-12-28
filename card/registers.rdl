@@ -1,11 +1,27 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Registers of the tensor search card, in PCIe BAR 0. Draft 0.2.
+// Registers of the tensor search card, in PCIe BAR 0. Draft 0.3.
+// Proposed, waiting for the test board review: the second window, card_window, direct_copy
+// and the error codes.
 addrmap ts_card {
   name = "Tensor search card";
   desc = "The driver writes 64-byte commands to a ring in host memory and moves the
           tail. The card fetches them, runs them in order, and moves the head.
           Every card has the same registers: the simulator, each FPGA card and the chip.
-          Software reads the sizes, and never decides by the kind of card.";
+          Software reads the sizes, and never decides by the kind of card.
+
+          A second PCIe window (BAR 2, or as the card's own file says) opens onto card memory, so that a network card can
+          write into it. It starts at card address 0. Its size is in card_window.
+          Ordering rule: a read through that window, even of zero bytes, returns only
+          after every earlier write through it is visible to the DMA engine and the
+          streamer. A network card reads back once to make sure its data has arrived.";
+  enum error_code_e {
+    none = 0 { desc = "No error"; };
+    bad_command = 1 { desc = "Unknown operation, flag or size"; };
+    bad_card_address = 2 { desc = "Outside the card's memory"; };
+    card_memory = 3 { desc = "The card's DRAM returned data it could not correct"; };
+    pcie_read = 4 { desc = "Host memory or another device failed to answer a read"; };
+  };
+
   default regwidth = 64;
   default accesswidth = 32;
   default sw = r;
@@ -13,7 +29,7 @@ addrmap ts_card {
 
   reg { name = "Identity";
         field { hw = na; desc = "Always 0x54534331, 'TSC1'"; } magic[31:0] = 32'h54534331;
-        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0002;
+        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0003;
         field { hw = na; desc = "Changes when old software would break"; } major[63:48] = 16'h0000; } id @ 0x00;
   reg { name = "Card memory in bytes"; field {} bytes[63:0]; } memory_size @ 0x08;
   reg { name = "Sizes"; field { desc = "On-chip tile buffer in KiB"; } tile_kib[31:0];
@@ -23,7 +39,7 @@ addrmap ts_card {
         field { sw = rw; hw = r; singlepulse; desc = "Write 1 to reset the search units"; } reset_units[1:1] = 0; } control @ 0x18;
   reg { name = "Status"; field { desc = "Commands are running"; } busy[0:0];
         field { sw = rw; onwrite = woclr; hw = w; hwset; desc = "A command failed; the queue has stopped"; } error[1:1] = 0;
-        field { desc = "Reason for the error"; } error_code[15:8];
+        field { desc = "Reason for the error"; encode = error_code_e; } error_code[15:8];
         field { desc = "The card has set up its own clocks and memory. The driver waits for this";
         } ready[16:16]; } status @ 0x20;
   reg { name = "Command ring address in host memory";
@@ -40,13 +56,18 @@ addrmap ts_card {
         field { desc = "Multipliers in each unit"; } multipliers[31:16];
         field { desc = "Bytes each unit reads per cycle"; } port_bytes[47:32]; } search_units @ 0x50;
   reg { name = "Features this card has; 0 means absent"; field {} fp16[0:0]; field {} exact[1:1];
-        field { desc = "Reserved"; } ivf[2:2]; field { desc = "Reserved"; } graph[3:3]; } features @ 0x58;
+        field { desc = "Reserved"; } ivf[2:2]; field { desc = "Reserved"; } graph[3:3];
+        field { desc = "COPY can reach other PCIe devices"; } direct_copy[4:4]; } features @ 0x58;
   reg { name = "Clock of the search units in kHz, to turn cycle counts into time";
         field {} khz[31:0]; } clock @ 0x60;
   reg { name = "Kind of card, for logs only";
         desc = "1 simulator, 2 AWS F2, 3 Alveo V80, 4 our FPGA card, 5 small chip, 6 full chip.
                 Software must not change what it does because of this value.";
         field {} platform[7:0]; } platform @ 0x68;
+  reg { name = "Size of the PCIe window onto card memory, in bytes";
+        desc = "All of card memory, or 256 MB if that was chosen at start-up for a server that
+                cannot map more. Loading then goes through host memory.";
+        field {} bytes[63:0]; } card_window @ 0x70;
   reg count_t { field { sw = r; hw = na; counter; incrvalue = 1; } value[63:0] = 0; };
   count_t cycles_busy @ 0x80;
   count_t cycles_waiting_for_dram @ 0x88;
