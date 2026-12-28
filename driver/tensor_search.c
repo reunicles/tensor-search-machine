@@ -41,12 +41,16 @@
 #include "../card/registers.h"
 #include "ts_ioctl.h"
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(7, 0, 0)
+#define phys_vec dma_buf_phys_vec
+#endif
+
 #define RING_LOG2 12
 #define RING_ENTRIES (1u << RING_LOG2)
 
 static unsigned int timeout_ms = 30000;
 module_param(timeout_ms, uint, 0644);
-MODULE_PARM_DESC(timeout_ms, "Reset the search units when one command runs longer than this");
+MODULE_PARM_DESC(timeout_ms, "Reset the search units when a copy, or one query of a search, takes longer");
 
 static unsigned int ready_ms = 10000;
 module_param(ready_ms, uint, 0644);
@@ -284,6 +288,17 @@ static void ts_recover(struct ts_device *ts)
 	writel(TS_STATUS_ERROR_MASK, ts->regs + TS_REG_STATUS);
 }
 
+/* How long the command at this ring position may take. */
+static unsigned long ts_patience(struct ts_device *ts, u32 head)
+{
+	const ts_command *command = &ts->ring[head % RING_ENTRIES];
+	u64 ms = timeout_ms;
+
+	if (command->op == TS_CMD_SEARCH)
+		ms *= max(command->query_count, 1u);
+	return msecs_to_jiffies(min_t(u64, ms, INT_MAX));
+}
+
 static void ts_watchdog(struct work_struct *work)
 {
 	struct ts_device *ts = container_of(work, struct ts_device, watchdog.work);
@@ -305,7 +320,7 @@ static void ts_watchdog(struct work_struct *work)
 		ts_kill(ts);
 		goto out;
 	} else if (!ts->watch_reset &&
-		   time_after(jiffies, ts->watch_since + msecs_to_jiffies(timeout_ms))) {
+		   time_after(jiffies, ts->watch_since + ts_patience(ts, head))) {
 		dev_warn(&ts->pdev->dev, "command %u does not end, resetting the search units\n",
 			 head);
 		writel(TS_CONTROL_ENABLE_MASK | TS_CONTROL_RESET_UNITS_MASK,
