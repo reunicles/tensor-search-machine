@@ -168,6 +168,61 @@ after it passes the test suite:
 2. **On the Alveo V80:** a network card writes documents into the card, and a GPU sends
    queries and receives results, without using host memory.
 
+## Physical and debug interfaces
+
+PCIe and DDR5 carry the work. The slow interfaces start the card, report its health and help
+debug it. This is the list for the full chip. All of it is still a proposal in hardware
+terms: only the performance counters exist, as registers in the spec.
+
+| Interface | Used for | Status |
+|---|---|---|
+| PCIe | Commands, queries, results and loading data. Gen4 x8 is assumed, about 16 GB/s each way | Required |
+| DDR5, two channels | Stored items, one 32 GB DIMM on each channel | Required |
+| SPI flash | Firmware, and the tuning settings for PCIe and DDR5 | Required |
+| I2C/I3C | Reading each DIMM's size and timing, and its temperature | Required |
+| JTAG | Stopping and stepping the RISC-V core, and reading memory | Required |
+| UART | The firmware's log, even when PCIe is down | Required |
+| GPIO, 8 pins | Start-up mode, status lights, and triggers for lab equipment | Required |
+| PCIe side signals | Slot reset, reference clock, and SMBus for health readings by the server | Proposed |
+| Power control and sensors | Voltage and temperature, and shutdown if the card is too hot | Proposed |
+| PCIe and DDR5 loopback | Tuning the fast links in the lab, with a readout of signal quality | Proposed |
+| Scan and memory self-test | Finding manufacturing defects | In the plan |
+| External clock input | Running the chip slowly if its clock generator fails | In the plan |
+| Pin loopback | Testing each slow connection alone | In the plan |
+| Performance counters | Seeing what limits speed, read over PCIe | In `card/registers.rdl` |
+
+**JTAG and UART must work when PCIe does not.** They may not depend on PCIe, DDR5 or the
+flash. **JTAG is locked on cards that leave the lab,** because it can read stored data.
+
+Open source blocks exist for the slow ones: [UART, SPI, I2C and
+GPIO](https://github.com/lowRISC/opentitan) from OpenTitan, a
+[RISC-V JTAG debug module](https://github.com/pulp-platform/riscv-dbg) from PULP, and an
+[I3C core](https://github.com/chipsalliance/i3c-core) from CHIPS Alliance.
+
+### On the FPGA cards
+
+PCIe, memory and JTAG come with a bought card. AWS F2 gives no physical access, so debugging
+there goes over the network, and the firmware log must also be readable through the driver.
+
+### On the small chip
+
+The [ChipFoundry frame](https://github.com/chipfoundry/openframe_user_project) has 44 signal
+pins. The slow interfaces fit and leave 24 for the link to the FPGA board.
+
+| Pins | Count |
+|---|---|
+| JTAG | 5 |
+| SPI flash | 4 |
+| GPIO | 4 |
+| UART | 2 |
+| I2C/I3C | 2 |
+| Clock, reset and external clock select | 3 |
+| Left for the link to the FPGA board | 24 |
+
+One possible link uses 22 of those: 8 data pins each way, plus a clock and two control pins
+each way. At 50 MHz it moves 50 MB/s in each direction. Scan shares the JTAG and GPIO pins.
+The small chip has no PCIe or DDR5, so it has none of their side signals or loopback.
+
 ## Memory sets the speed
 
 These are peak figures from arithmetic at 1 GHz, before any overhead.
