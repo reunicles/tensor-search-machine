@@ -161,7 +161,7 @@ function decode_command(raw : bits({size * 8})) -> command = struct {{
 
 
 def chip_header(chip):
-    """The memory map of the chip, for its firmware."""
+    """The sizes and the memory map of the chip, for its firmware."""
     blocks = sorted(chip["map"].items(), key=lambda block: block[1]["base"])
     for (name, block), (after, other) in zip(blocks, blocks[1:]):
         if block["base"] + block["bytes"] > other["base"]:
@@ -171,7 +171,8 @@ def chip_header(chip):
             sys.exit(f"chip.toml: {name} does not start at a multiple of its size")
     if chip["map"]["sram"]["bytes"] != chip["sram"]["bytes"]:
         sys.exit("chip.toml gives two different SRAM sizes")
-    lines = []
+    lines = [f"#define {'TS_CHIP_SEARCH_UNITS':28} {chip['vector']['units']}",
+             f"#define {'TS_CHIP_MULTIPLIERS':28} {chip['vector']['multipliers']}  // in each unit", ""]
     for name, block in blocks:
         lines.append(f"#define {'TS_MAP_' + name.upper():28} 0x{block['base']:010x}ull")
         lines.append(f"#define {'TS_MAP_' + name.upper() + '_BYTES':28} 0x{block['bytes']:010x}ull")
