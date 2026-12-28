@@ -51,16 +51,23 @@ firmware does with its registers, the driver sees what its own spec promises.
 ## Start-up
 
 1. The board's 100 MHz oscillator runs core 0, the flash, the UART and system control. The boot
-   ROM copies a program from flash to SRAM, checks it and starts it. The start-up pins or a
-   watchdog reset can select the backup copy.
-2. The firmware asks for a speed in `clock_request`, waits for `locked`, and switches the cores
-   over in `clock_select`.
-3. It sets the size of the memory window, then `link_enable`. PCIe comes before memory, because
-   the server does not wait.
-4. The card's support layer tunes the DIMMs through the supplier's registers, until `trained`.
-5. It writes `fill`, which sets all of card memory to zero. Memory with error correction must be
+   ROM copies a program of at most 32 KB from flash to SRAM, checks it and starts it. The
+   start-up pins or a watchdog reset can select the backup copy.
+2. The program sets the size of the memory window, then `link_enable`. PCIe comes first because
+   the server does not wait, and it needs no clock from our clock generator.
+3. It loads the rest of the firmware from flash, if there is more.
+4. It asks for a speed in `clock_request`, waits for `locked`, and switches the cores over in
+   `clock_select`.
+5. The card's support layer tunes the DIMMs through the supplier's registers, until `trained`.
+6. It writes `fill`, which sets all of card memory to zero. Memory with error correction must be
    written once before it is read. At 70 GB/s this takes about a second.
-6. It fills in what the driver reads about the card, and sets `ready`.
+7. It fills in what the driver reads about the card, and sets `ready`.
+
+**The link must start within 20 ms after a reset,** and answer the server's first questions
+within 100 ms. This holds for every reset of the slot, not only at power-on. The PCIe block
+answers those questions by itself, before the card is `ready`. The 32 KB limit (proposed) comes
+from this: over one data line at 25 MHz, 32 KB takes about 10 ms. The rest of the 20 ms is for
+the check and for settings that the supplier's PCIe block may need.
 
 ## Running a command
 
@@ -89,7 +96,7 @@ once.
 | Reset | Cores and blocks | SRAM | Card memory | `scratch` |
 |---|---|---|---|---|
 | Power | Yes | Lost | Lost | Cleared |
-| Slot, watchdog, `reset_chip`, debugger, too hot | Yes | Kept until the ROM loads a program | Lost, because start-up fills it | Kept |
+| Slot or board controller, watchdog, `reset_chip`, debugger, too hot | Yes | Kept until the ROM loads a program | Lost, because start-up fills it | Kept |
 | PCIe function reset | Only the command queue | Kept | Kept | Kept |
 | `reset_units` | Search units and copy engines | Kept | Kept | Kept |
 

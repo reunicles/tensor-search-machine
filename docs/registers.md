@@ -431,7 +431,7 @@ Clocks, resets, watchdog, temperature and voltage. It runs from the board's 100 
 | | `major` | 7:4 | read | 0x1 | Changes when the whole chip is made anew |
 | 0x04 | `reset_cause` | | | | Why the chip started. Write 1 to clear a bit. More than one can be set. |
 | | `power` | 0 | read, write 1 to clear | 0x1 | Power came on |
-| | `slot` | 1 | read, write 1 to clear | 0x0 | The slot's reset |
+| | `slot` | 1 | read, write 1 to clear | 0x0 | The reset pin: from the slot, or from the board controller of a card without a slot |
 | | `watchdog` | 2 | read, write 1 to clear | 0x0 | The watchdog |
 | | `firmware` | 3 | read, write 1 to clear | 0x0 | The firmware wrote reset_chip |
 | | `debugger` | 4 | read, write 1 to clear | 0x0 | A debugger |

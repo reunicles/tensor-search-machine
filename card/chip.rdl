@@ -190,7 +190,7 @@ addrmap ts_system {
         desc = "Write 1 to clear a bit. More than one can be set.";
         default onwrite = woclr; default hw = w; default hwset;
         field { desc = "Power came on"; } power[0:0] = 1;
-        field { desc = "The slot's reset"; } slot[1:1] = 0;
+        field { desc = "The reset pin: from the slot, or from the board controller of a card without a slot"; } slot[1:1] = 0;
         field { desc = "The watchdog"; } watchdog[2:2] = 0;
         field { desc = "The firmware wrote reset_chip"; } firmware[3:3] = 0;
         field { desc = "A debugger"; } debugger[4:4] = 0;
