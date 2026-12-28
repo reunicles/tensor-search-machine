@@ -31,7 +31,7 @@ static void start_up(void) {
   device_write(FACT_MEMORY_SIZE, memory);
   device_write(FACT_SIZES, device_read(SYSTEM_SRAM_BYTES) >> 10 |
                            (uint64_t)MAX_K << TS_SIZES_MAX_K_SHIFT);
-  device_write(FACT_SEARCH_UNITS, 1 | 512 << TS_SEARCH_UNITS_MULTIPLIERS_SHIFT |
+  device_write(FACT_SEARCH_UNITS, TS_CHIP_SEARCH_UNITS | TS_CHIP_MULTIPLIERS << TS_SEARCH_UNITS_MULTIPLIERS_SHIFT |
                                   128ull << TS_SEARCH_UNITS_PORT_BYTES_SHIFT);
   device_write(FACT_FEATURES, TS_FEATURES_FP16_MASK | TS_FEATURES_EXACT_MASK |
                               TS_FEATURES_DIRECT_COPY_MASK);
