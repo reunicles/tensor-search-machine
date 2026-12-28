@@ -67,7 +67,13 @@ firmware does with its registers, the driver sees what its own spec promises.
 within 100 ms. This holds for every reset of the slot, not only at power-on. The PCIe block
 answers those questions by itself, before the card is `ready`. The 32 KB limit (proposed) comes
 from this: over one data line at 25 MHz, 32 KB takes about 10 ms. The rest of the 20 ms is for
-the check and for settings that the supplier's PCIe block may need.
+the check and for settings that the supplier's PCIe block may need. Until `link_enable` is set,
+the log stays within the 32 characters that the UART can queue, because waiting for it costs
+87 microseconds a character.
+
+**One case is too slow:** if the main copy is damaged, the ROM notices only after reading it, and
+the backup then starts the link after more than 21 ms. Servers may wait longer than the limit,
+but this is not verified on any server.
 
 ## Running a command
 
