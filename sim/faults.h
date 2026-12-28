@@ -15,4 +15,6 @@
 #define TS_FAULT_STUCK      3      // the same, but reset_units does not help
 #define TS_FAULT_DEAD       4      // the card is gone: every register reads as all ones
 #define TS_FAULT_LOST_ONES  5      // reads from the lost range give all ones instead of no answer
+#define TS_FAULT_SEARCH_MEMORY 6   // as MEMORY, but copies still work and the next search fails
+#define TS_FAULT_SEARCH_HANG   7   // as HANG, but copies still work
 #endif

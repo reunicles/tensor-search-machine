@@ -200,7 +200,8 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 | `api/` | The host interface, with a plain C version to test programs without a card |
 | `card/` | The card's registers, commands and rules, with a timing model and checks of the DMA engine, the DDR5 speed and a trial chip layout |
 | `driver/`, `lib/` | The Linux driver and the host library for the card |
-| `sim/` | A simulated PCIe card, and the [tests of the driver and library](sim/README.md) on it |
+| `firmware/` | The [card's own program](firmware/README.md): it takes commands and runs the searches |
+| `sim/` | A simulated PCIe card, and the [tests of the driver, library and firmware](sim/README.md) on it |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
 ### Results so far

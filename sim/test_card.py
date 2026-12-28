@@ -66,7 +66,7 @@ class Device:
 class Card:
     """The PCIe side of card N: its fault registers, and taking it away from the driver."""
     KIND, LOST_BASE, LOST_BYTES, DELAY_US = 0xfc0, 0xfc8, 0xfd0, 0xfd8
-    MEMORY, HANG, STUCK, DEAD, LOST_ONES = 1, 2, 3, 4, 5
+    MEMORY, HANG, STUCK, DEAD, LOST_ONES, SEARCH_MEMORY, SEARCH_HANG = 1, 2, 3, 4, 5, 6, 7
     driver = "/sys/bus/pci/drivers/tensor_search/"
     def __init__(self, number):
         self.path = os.path.realpath(f"/sys/class/misc/tensor_search{number}/device")
@@ -172,6 +172,27 @@ def test_large_index_in_many_parts():
                 got = a[:size].tobytes()
                 assert got == want[0].tobytes() + want[1].tobytes(), (k, part, kind)
     ok(d.ts.tsIndexDestroy(x)); d.close()
+
+def test_searches_of_many_shapes():
+    """Long and short rows, runs of one-row queries, and items that fill much of the SRAM."""
+    d, ref = Device(), Device(path=os.environ["TS_REFERENCE"])
+    for width, items, longest, queries in ((2, 700, 3, 30), (64, 300, 40, 12), (129, 200, 1, 40),
+                                           (384, 40, 200, 9), (1000, 8, 300, 5)):
+        x, rx = d.index(width), ref.index(width)
+        for part in range(2):
+            counts = rng.integers(0, longest + 1, items).astype(np.uint32)
+            rows = rows_of(max(1, counts.sum()), width)
+            ok(d.add(x, host(rows), counts)); ok(ref.add(rx, host(rows), counts))
+        # Mostly one-row queries, with others in between.
+        qcounts = np.where(rng.random(queries) < 0.7, 1, rng.integers(0, 40, queries)).astype(np.uint32)
+        q = rows_of(max(1, qcounts.sum()), width); k = int(rng.integers(1, 129))
+        want = np.zeros((queries, k), np.int64), np.zeros((queries, k), np.float32)
+        got = np.zeros_like(want[0]), np.zeros_like(want[1])
+        ok(ref.search(rx, host(q), qcounts, k, host(want[0]), host(want[1])))
+        ok(d.search(x, host(q), qcounts, k, host(got[0]), host(got[1]))); ok(d.wait())
+        assert (got[0] == want[0]).all() and (got[1] == want[1]).all(), width
+        ok(d.ts.tsIndexDestroy(x))
+    d.close()
 
 def test_empty_index():
     d = Device(); x = d.index(4)
@@ -286,6 +307,17 @@ def test_command_that_never_ends():
     assert d.wait() == DEVICE
     ok(d.wait(good)); assert (ids == w.ids).all()
     card.repair(); d.close()
+
+def test_search_that_fails():
+    """The same two faults, but met by a search instead of the copy before it."""
+    for fault in (Card.SEARCH_MEMORY, Card.SEARCH_HANG):
+        d = Device(); card = Card(0); w = Work(d); good = d.new_stream()
+        ids, scores = np.zeros_like(w.ids), np.zeros_like(w.scores)
+        card.set(card.DELAY_US, 3000)                      # so that it fails after start() returned
+        card.set(card.KIND, fault)
+        ok(w.start(host(ids), host(scores)))
+        assert d.wait() == DEVICE
+        w.check(good); card.repair(); d.close()
 
 def broken_card(kind):
     d = Device(); card = Card(0); w = Work(d)

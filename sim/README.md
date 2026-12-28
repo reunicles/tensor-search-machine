@@ -1,6 +1,7 @@
-# A simulated card, with its driver and library
+# A simulated card, with its driver, library and firmware
 
-This runs the real Linux driver and the real host library with no hardware. QEMU starts a
+This runs the real Linux driver, the real host library and the card's real firmware with no
+hardware. QEMU starts a
 small virtual machine. In it sit two PCIe cards that are ordinary programs on your computer.
 Linux finds them, loads the driver, and searches run through the same steps as on a chip.
 
@@ -11,8 +12,13 @@ lib/tensor_search.c        host library
    |  driver/ts_ioctl.h
 driver/tensor_search.c     Linux driver
    |  PCIe: card/registers.rdl, card/commands.rdl
-sim/card.c                 simulated card, following card/spec/card.sail
+sim/card.c                 simulated card: registers, DMA engine, memory
+   |  firmware/device.h
+firmware/                  the card's own program, on two simulated RISC-V cores (Spike)
 ```
+
+`sim/card.c` can also run the commands itself, in plain C, without the firmware. If a test fails
+with the firmware and passes without it, the bug is in the firmware.
 
 ## Run it
 
@@ -20,12 +26,14 @@ You need Linux on x86_64. The packages are listed in `setup.sh`.
 
 ```
 sim/setup.sh                             # once: builds Linux, QEMU and our parts
-sim/run.sh                               # all driver tests, about one minute
+sim/run.sh                               # all driver tests, about two minutes
 sim/run.sh python3 api/test_search.py    # the search tests that every card has to pass
 sim/run.sh sh                            # or any other command inside the virtual machine
 MEMORY=65536 sim/run.sh                  # the same with 64 GB on each card
-sim/build.sh                             # after a change to the card, library or driver
-sim/test_rules.sh                        # compares the simulated card with the spec
+SRAM=512 sim/run.sh                      # with 512 KB of SRAM instead of 32 MB, so many more tiles
+FIRMWARE= sim/run.sh                     # without the firmware
+sim/build.sh                             # after a change to the card, firmware, library or driver
+sim/test_rules.sh                        # compares the rules in firmware/rules.h with the spec
 ```
 
 `MEMORY=65536` does not need 64 GB in your computer, because only the pages in use count.
@@ -34,7 +42,7 @@ sim/test_rules.sh                        # compares the simulated card with the 
 
 | Kind | Examples |
 | --- | --- |
-| Normal work | Copies of all sizes, indexes in many parts, filters, results into GPU memory, 64 GB |
+| Normal work | Copies of all sizes, indexes in many parts, filters, results into GPU memory, rows and queries of many shapes, 64 GB |
 | Two devices | One card writes straight into the other. One card's driver unloads while the other uses its memory |
 | A lost GPU | It stops answering, or reads as all ones. The search reports an error instead of losing results |
 | A broken card | Memory error, a command that never ends, a card that a reset does not help, a card that is gone |
@@ -53,7 +61,7 @@ To break the card, tests write to a few extra registers that only the simulated 
   traffic from the card to a GPU.
 - **NVIDIA's driver.** Direct copies are tested between two of our cards.
 - **An IOMMU.** The virtual machine has none, and servers usually do.
-- **The card's firmware.** The simulated card does that work itself for now.
+- **The chip's own registers.** The firmware uses the ones proposed in `firmware/device.h`.
 
 ## Good to know
 

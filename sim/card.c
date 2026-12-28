@@ -5,10 +5,17 @@
 // of card/registers.rdl, and it runs the commands of card/command.h. It says nothing about
 // speed. Scores come from api/score.h, so they equal those of the real search units.
 //
-//   card --socket PATH [--memory MB] [--window MB] [--boot-ms N] [--bus FILE]
+//   card --socket PATH [--firmware FILE] [--memory MB] [--window MB] [--sram KB] [--boot-ms N]
+//        [--bus FILE]
 //
-// What it does with commands and errors follows card/spec/card.sail, through rules.h. Cards
-// started with the same --bus file can reach one another, as devices on one PCIe bus do.
+// What it does with commands and errors follows card/spec/card.sail, through rules.h.
+//
+// With --firmware, the card's own firmware runs the commands, on two simulated RISC-V cores.
+// This file is then only the hardware around them, as firmware/device.h describes it. Without
+// it, plain C in this file runs the commands, which is faster and has less to go wrong.
+// Without --socket there is no PCIe, only the firmware. That is for its test programs.
+//
+// Cards started with the same --bus file can reach one another, as devices on one PCIe bus do.
 //
 // One loop does everything: it answers QEMU, then runs one slice (about a millisecond) of
 // the current command. Registers therefore still answer during a long search.
@@ -24,13 +31,16 @@
 #include <unistd.h>
 #include <libvfio-user.h>
 #include "../api/score.h"
+#include "../firmware/device.h"
+#include "core.h"
 #include "faults.h"
-#include "rules.h"
+#include "../firmware/rules.h"
 
 enum { MAX_K = 128, MAX_REGIONS = 256, MAX_PEERS = 8, REGISTER_BYTES = 4096, COPY_SLICE = 1 << 20 };
 
 typedef struct { uint64_t row; uint32_t rows, width; } item_entry;
 typedef struct { uint64_t base, bytes; char *here; } region;
+typedef struct { uint64_t source, target, bytes, flags, status; } engine;
 
 // Where each card is, in the --bus file. QEMU 11.1 does not hand the memory of one simulated
 // card to another, so they look here.
@@ -40,7 +50,7 @@ static struct {
   vfu_ctx_t *vfu;
   char *memory;
   uint64_t window_bytes;
-  double ready_at, boot_seconds;
+  double ready_at;
   region regions[MAX_REGIONS];       // host memory and other devices that QEMU let us map
 
   peer *bus, *me;
@@ -53,7 +63,16 @@ static struct {
   uint32_t fault;
   uint64_t lost_base, lost_bytes, delay_us;
 
-  // the running command
+  // with --firmware
+  int firmware;
+  char *sram, *flash;
+  uint64_t sram_bytes;
+  uint64_t fact[8];                  // what the firmware says about the card, from FACT_...
+  engine dma, streamer;
+  int reset_requested, function_reset, could_start, started;
+  uint64_t search_done;
+
+  // without: the running command
   ts_command cmd;
   double start_at;
   uint64_t done;                     // COPY: bytes so far.  SEARCH: position in the segment
@@ -167,15 +186,15 @@ static int search_slice(double until) {
 
   for (; card.segment < c->segment_count && qrows; card.segment++, card.done = 0) {
     ts_segment s = segments[card.segment];
-    item_entry *items = card_at(s.items, sizeof(item_entry) * (uint64_t)s.count);
-    int64_t *ids = s.ids ? card_at(s.ids, 8ull * s.count) : NULL;
-    if (!items || (s.ids && !ids)) return BAD_ADDRESS;
+    if (rule_check_segment(&card.q, s.items, s.ids, s.count)) return BAD_ADDRESS;
+    item_entry *items = (item_entry *)(card.memory + s.items);
+    int64_t *ids = s.ids ? (int64_t *)(card.memory + s.ids) : NULL;
     for (; card.done < s.count; card.done++) {
       if (now() > until) return 0;
       uint64_t i = card.done, number = s.first_id + i;
       if (c->allowed) {
-        uint32_t *word = card_at(c->allowed + number / 32 * 4, 4);
-        if (!word) return BAD_ADDRESS;
+        if (rule_check_filter(&card.q, c->allowed, number)) return BAD_ADDRESS;
+        uint32_t *word = (uint32_t *)(card.memory + c->allowed + number / 32 * 4);
         if (!(*word >> number % 32 & 1)) continue;
       }
       item_entry e = items[i];
@@ -207,8 +226,17 @@ static void raise_interrupt(void) {
 }
 
 static int has_work(void) {
-  card.q.ready = now() >= card.ready_at;
+  if (!card.firmware) card.q.ready = now() >= card.ready_at;
   return (card.q.busy || rule_can_start(&card.q)) && card.fault != TS_FAULT_DEAD;
+}
+
+// Whether the running command meets a fault for copies and searches, or one for searches only.
+static int fault_hits(uint32_t both, uint32_t search) {
+  return (card.fault == both && card.cmd.op != TS_CMD_SIGNAL) ||
+         (card.fault == search && card.cmd.op == TS_CMD_SEARCH);
+}
+static void end_hang(void) {
+  if (card.fault == TS_FAULT_HANG || card.fault == TS_FAULT_SEARCH_HANG) card.fault = TS_FAULT_NONE;
 }
 
 static void run_slice(void) {
@@ -226,17 +254,16 @@ static void run_slice(void) {
     raise_interrupt();
     if (!card.q.busy) return;
   }
-  int signal = card.cmd.op == TS_CMD_SIGNAL;
-  if ((card.fault == TS_FAULT_HANG && !signal) || card.fault == TS_FAULT_STUCK ||
+  if (fault_hits(TS_FAULT_HANG, TS_FAULT_SEARCH_HANG) || card.fault == TS_FAULT_STUCK ||
       begin < card.start_at) {
     usleep(200);
     return;
   }
   int result;                        // 0: not finished
-  if (card.fault == TS_FAULT_MEMORY && !signal) {
+  if (fault_hits(TS_FAULT_MEMORY, TS_FAULT_SEARCH_MEMORY)) {
     card.fault = TS_FAULT_NONE;
     result = BAD_MEMORY;
-  } else if (signal) {
+  } else if (card.cmd.op == TS_CMD_SIGNAL) {
     pcie(card.cmd.target, &card.cmd.source, 8, 1);
     result = 1;
   } else {
@@ -247,9 +274,197 @@ static void run_slice(void) {
   raise_interrupt();
 }
 
+// ---- the hardware around the firmware, see firmware/device.h ----
+
+static int may_start(void) {
+  return rule_can_start(&card.q) && !card.function_reset;
+}
+
+static char *inside(uint64_t address, uint64_t bytes) {
+  uint64_t at = address - TS_MAP_SRAM;
+  if (at <= card.sram_bytes && bytes <= card.sram_bytes - at) return card.sram + at;
+  return address >= TS_MAP_DRAM ? card_at(address - TS_MAP_DRAM, bytes) : NULL;
+}
+static int memory_fault(const engine *e) {
+  int from_card = !(e->flags & DMA_SOURCE_IS_PCIE) && e->source >= TS_MAP_DRAM;
+  int to_card = !(e->flags & DMA_TARGET_IS_PCIE) && e->target >= TS_MAP_DRAM;
+  if (!fault_hits(TS_FAULT_MEMORY, TS_FAULT_SEARCH_MEMORY) || !(from_card || to_card)) return 0;
+  card.fault = TS_FAULT_NONE;
+  return 1;
+}
+// A test holds the running command back. The firmware itself goes on.
+static int held(void) {
+  return card.q.busy && card.cmd.op && (now() < card.start_at ||
+         fault_hits(TS_FAULT_HANG, TS_FAULT_SEARCH_HANG));
+}
+
+// Moves the next part of a copy.
+static void engine_slice(engine *e) {
+  uint64_t n = e->bytes < COPY_SLICE ? e->bytes : COPY_SLICE;
+  static char buffer[COPY_SLICE];
+  if (memory_fault(e)) { e->status = ENGINE_CARD_MEMORY; return; }
+  char *p = e->flags & DMA_SOURCE_IS_PCIE ? buffer : inside(e->source, n);
+  char *to = e->flags & DMA_TARGET_IS_PCIE ? buffer : inside(e->target, n);
+  if (!p || !to) {
+    fprintf(stderr, "card: the firmware used a bad address: %llx to %llx, %llu bytes\n",
+            (unsigned long long)e->source, (unsigned long long)e->target, (unsigned long long)n);
+    e->status = ENGINE_CARD_MEMORY;
+    return;
+  }
+  if (e->flags & DMA_SOURCE_IS_PCIE && !pcie(e->source, p, n, 0)) {
+    e->status = ENGINE_PCIE_READ;
+    return;
+  }
+  if (e->flags & DMA_TARGET_IS_PCIE) pcie(e->target, p, n, 1);   // PCIe does not confirm writes
+  else memmove(to, p, n);
+  e->source += n; e->target += n; e->bytes -= n;
+  if (!e->bytes) e->status = ENGINE_OK;
+}
+
+static engine *engine_at(uint64_t address) {
+  return address >= DMA && address < DMA + 0x40 ? &card.dma :
+         address >= STREAMER && address < STREAMER + 0x40 ? &card.streamer : NULL;
+}
+static uint64_t *engine_register(engine *e, uint64_t address) {
+  switch (address & 0x3f) {
+  case ENGINE_SOURCE: return &e->source;
+  case ENGINE_TARGET: return &e->target;
+  case ENGINE_BYTES: return &e->bytes;
+  case ENGINE_GO: return &e->flags;
+  case ENGINE_STATUS: return &e->status;
+  }
+  return NULL;
+}
+
+static uint64_t device_read(uint64_t address) {
+  engine *e = engine_at(address);
+  if (e) {
+    uint64_t *r = engine_register(e, address);
+    return r ? *r : 0;
+  }
+  switch (address) {
+  case QUEUE_EVENTS: return (may_start() ? QUEUE_CAN_START : 0) |
+                            (card.reset_requested ? QUEUE_RESET_UNITS : 0) |
+                            (card.function_reset ? QUEUE_FUNCTION_RESET : 0);
+  case QUEUE_CLAIM:
+    if (!may_start()) return 0;
+    card.q.busy = 1;
+    card.reset_requested = 0;
+    card.cmd.op = 0;                   // not known before the firmware has fetched it
+    card.start_at = now() + card.delay_us * 1e-6;
+    return 1;
+  case QUEUE_ENTRY: return card.ring_base + rule_slot(&card.q) * sizeof(ts_command);
+  case SEARCH_DONE: return card.search_done;
+  case SYSTEM_SRAM_BYTES: return card.sram_bytes;
+  case FACT_MEMORY_SIZE: return card.fact[0];
+  case SIM_MEMORY_BYTES: return card.q.memory_bytes;
+  case SIM_WINDOW_BYTES: return card.window_bytes;
+  case SIM_STARTED: return now() >= card.ready_at;
+  }
+  return 0;
+}
+
+static void device_write(uint64_t address, uint64_t value) {
+  if (address >= FACT_MEMORY_SIZE && address <= FACT_READY) {
+    card.fact[(address - FACT_MEMORY_SIZE) / 8] = value;
+    if (address == FACT_READY) card.q.ready = value & 1;
+    return;
+  }
+  engine *e = engine_at(address);
+  if (e) {
+    uint64_t *r = engine_register(e, address);
+    if (r) *r = value;
+    if ((address & 0x3f) == ENGINE_GO) e->status = ENGINE_BUSY;
+    // The streamer is done at once, the DMA engine works in slices.
+    while (e == &card.streamer && e->status == ENGINE_BUSY) engine_slice(e);
+    return;
+  }
+  switch (address) {
+  case QUEUE_EVENTS: if (value & QUEUE_FUNCTION_RESET) card.function_reset = 0; return;
+  case QUEUE_FINISH: {
+    ts_command c = {.op = value & QUEUE_WAS_SIGNAL ? TS_CMD_SIGNAL : 0};
+    if (!card.q.busy) return;          // a PCIe reset has ended the command
+    rule_finish_command(&card.q, &c, value & 0xff);
+    card.reset_requested = 0;
+    card.could_start = 0;
+    raise_interrupt();
+    return;
+  }
+  case SEARCH_GO: card.search_done = 0; core_event(1); return;
+  case SEARCH_DONE: card.search_done = value; core_event(0); return;
+  case SYSTEM_RESET_UNITS:
+    card.dma.status = card.streamer.status = ENGINE_OK;
+    card.search_done = 1;
+    end_hang();
+    core_reset(1);
+    return;
+  case SIM_EXIT: exit((int)value);
+  case SIM_UART: {
+    static char line[200];
+    static size_t n;
+    if (value != '\n' && n < sizeof line - 1) line[n++] = (char)value;
+    if (value == '\n') { fprintf(stderr, "firmware: %.*s\n", (int)n, line); n = 0; }
+    return;
+  }
+  }
+}
+
+static int firmware_has_work(void) {
+  if (card.fault == TS_FAULT_STUCK || card.fault == TS_FAULT_DEAD) return 0;
+  int can = may_start(), started = now() >= card.ready_at;
+  if ((can && !card.could_start) || (started && !card.started)) core_event(0);
+  card.could_start = can;
+  card.started = started;
+  return !core_sleeps(0) || (!core_sleeps(1) && !held()) ||
+         (card.dma.status == ENGINE_BUSY && !held());
+}
+
+// About a millisecond, so that registers answer meanwhile.
+static void firmware_slice(void) {
+  double begin = now();
+  do {
+    core_step(0, 2000);
+    if (card.dma.status == ENGINE_BUSY && !held()) {
+      // The firmware has just fetched a command: remember what it is, for the fault tests.
+      int fetch = card.dma.bytes == sizeof card.cmd && card.dma.source == device_read(QUEUE_ENTRY) &&
+                  card.dma.flags == DMA_SOURCE_IS_PCIE;
+      uint64_t to = card.dma.target;
+      engine_slice(&card.dma);
+      if (fetch && card.dma.status == ENGINE_OK && inside(to, sizeof card.cmd))
+        memcpy(&card.cmd, inside(to, sizeof card.cmd), sizeof card.cmd);
+      if (card.dma.status != ENGINE_BUSY) core_event(0);
+    }
+    if (!held()) core_step(1, 1000);
+  } while (firmware_has_work() && now() < begin + 1e-3);
+  if (card.q.busy) card.busy_ns += (now() - begin) * 1e9;
+}
+
+static void start_firmware(const char *path, uint64_t sram_kb) {
+  card.firmware = 1;
+  card.sram_bytes = sram_kb << 10;
+  card.sram = calloc(1, card.sram_bytes);
+  card.flash = malloc(SIM_FLASH_BYTES);
+  if (!card.sram || !card.flash) { fprintf(stderr, "card: out of memory\n"); exit(1); }
+  memset(card.flash, 0xff, SIM_FLASH_BYTES);
+  card.search_done = 1;
+  core_bus bus = {card.memory, card.q.memory_bytes, card.sram, card.sram_bytes, card.flash,
+                  SIM_FLASH_BYTES, device_read, device_write};
+  if (!core_start(&bus, path)) { fprintf(stderr, "card: cannot load %s\n", path); exit(1); }
+}
+
 // ---- registers ----
 
 static uint64_t read_register(uint32_t offset) {
+  if (card.firmware)
+    switch (offset) {
+    case TS_REG_MEMORY_SIZE: return card.q.ready ? card.fact[0] : 0;
+    case TS_REG_SIZES: return card.fact[1];
+    case TS_REG_SEARCH_UNITS: return card.fact[2];
+    case TS_REG_FEATURES: return card.fact[3];
+    case TS_REG_CLOCK: return card.fact[4];
+    case TS_REG_PLATFORM: return card.fact[5];
+    case TS_REG_CARD_WINDOW: return card.fact[6];
+    }
   switch (offset) {
   case TS_REG_ID: return TS_ID_MAGIC_VALUE | (uint64_t)TS_ID_MINOR_VALUE << TS_ID_MINOR_SHIFT |
                          (uint64_t)TS_ID_MAJOR_VALUE << TS_ID_MAJOR_SHIFT;
@@ -299,8 +514,11 @@ static void write_register(uint32_t offset, uint64_t value, size_t bytes) {
   switch (offset) {
   case TS_REG_CONTROL:
     card.q.enable = r & TS_CONTROL_ENABLE_MASK;
-    if (r & TS_CONTROL_RESET_UNITS_MASK && card.fault != TS_FAULT_STUCK) {
-      if (card.fault == TS_FAULT_HANG) card.fault = TS_FAULT_NONE;
+    if (r & TS_CONTROL_RESET_UNITS_MASK && card.firmware) {
+      if (card.q.busy) card.reset_requested = 1, core_event(0);
+      else end_hang();
+    } else if (r & TS_CONTROL_RESET_UNITS_MASK && card.fault != TS_FAULT_STUCK) {
+      end_hang();
       rule_reset_units(&card.q);
       raise_interrupt();
     }
@@ -320,7 +538,7 @@ static ssize_t registers(vfu_ctx_t *vfu, char *data, size_t bytes, loff_t offset
     errno = EINVAL;
     return -1;
   }
-  card.q.ready = now() >= card.ready_at;
+  if (!card.firmware) card.q.ready = now() >= card.ready_at;
   int dead = card.fault == TS_FAULT_DEAD && offset < TS_FAULT_KIND;
   if (write) {
     uint64_t value = 0;
@@ -348,7 +566,13 @@ static int reset(vfu_ctx_t *vfu, vfu_reset_type_t type) {
   card.ring_base = card.busy_ns = 0;
   card.fault = 0;
   card.lost_base = card.lost_bytes = card.delay_us = 0;
-  card.ready_at = now() + card.boot_seconds;
+  card.start_at = 0;
+  if (card.firmware) {
+    card.dma.status = card.streamer.status = ENGINE_OK;   // the hardware stops these by itself
+    card.function_reset = 1;
+    card.reset_requested = 0;
+    core_event(0);
+  }
   return 0;
 }
 
@@ -377,20 +601,22 @@ static void check(int ok, const char *what) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = NULL, *bus = NULL;
-  uint64_t memory_mb = 1024, window_mb = 0;
-  card.boot_seconds = 0.2;
+  const char *path = NULL, *bus = NULL, *firmware = NULL;
+  uint64_t memory_mb = 1024, window_mb = 0, sram_kb = 32768;
+  double boot_ms = 200;
   for (int i = 1; i + 1 < argc; i += 2) {
     if (!strcmp(argv[i], "--socket")) path = argv[i + 1];
     else if (!strcmp(argv[i], "--memory")) memory_mb = strtoull(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "--window")) window_mb = strtoull(argv[i + 1], NULL, 0);
-    else if (!strcmp(argv[i], "--boot-ms")) card.boot_seconds = atof(argv[i + 1]) / 1000;
+    else if (!strcmp(argv[i], "--boot-ms")) boot_ms = atof(argv[i + 1]);
     else if (!strcmp(argv[i], "--bus")) bus = argv[i + 1];
-    else path = NULL, argc = 0;
+    else if (!strcmp(argv[i], "--firmware")) firmware = argv[i + 1];
+    else if (!strcmp(argv[i], "--sram")) sram_kb = strtoull(argv[i + 1], NULL, 0);
+    else path = firmware = NULL, argc = 0;
   }
-  if (!path) {
-    fprintf(stderr, "usage: %s --socket PATH [--memory MB] [--window MB] [--boot-ms N] [--bus FILE]\n",
-            argv[0]);
+  if (!path && !firmware) {
+    fprintf(stderr, "usage: %s --socket PATH [--firmware FILE] [--memory MB] [--window MB] "
+                    "[--sram KB] [--boot-ms N] [--bus FILE]\n", argv[0]);
     return 2;
   }
   card.q.max_k = MAX_K;
@@ -401,6 +627,10 @@ int main(int argc, char **argv) {
   card.memory = mmap(NULL, card.q.memory_bytes, PROT_READ | PROT_WRITE,
                      MAP_SHARED | MAP_NORESERVE, fd, 0);
   check(card.memory != MAP_FAILED, "card memory");
+
+  card.ready_at = now() + boot_ms / 1000;
+  if (firmware) start_firmware(firmware, sram_kb);
+  while (!path) firmware_slice();
 
   if (bus) {
     int f = open(bus, O_RDWR | O_CREAT, 0600);
@@ -444,15 +674,16 @@ int main(int argc, char **argv) {
   check(!vfu_attach_ctx(vfu), "attach");
 
   for (;;) {
-    if (!has_work()) {
+    if (!(card.firmware ? firmware_has_work() : has_work())) {
       struct pollfd p = {vfu_get_poll_fd(vfu), POLLIN, 0};
-      poll(&p, 1, 100);
+      poll(&p, 1, !card.q.ready || card.q.busy || rule_can_start(&card.q) ? 1 : 100);
     }
     if (vfu_run_ctx(vfu) < 0 && errno != EAGAIN && errno != EINTR) {
       if (errno == ENOTCONN) return 0;         // the virtual machine has stopped
       check(0, "run");
     }
     update_bus();
-    if (has_work()) run_slice();
+    if (card.firmware ? firmware_has_work() : has_work())
+      (card.firmware ? firmware_slice : run_slice)();
   }
 }

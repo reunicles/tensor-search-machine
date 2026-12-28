@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Compares sim/rules.h, which the simulated card runs, with card/spec/card.sail: random
+// Compares firmware/rules.h, which the firmware and the simulated card use, with card/spec/card.sail: random
 // states and commands, half of them close to the limits. Built by test_rules.sh.
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +84,12 @@ int main(void) {
     enum item_action b = check_item(s, row_bytes, row, rows, width);
     scored += a == ITEM_SCORE;
     CHECK("check_item", a == (b == SCORE ? ITEM_SCORE : b == SKIP ? ITEM_SKIP : ITEM_BAD_ADDRESS));
+    uint64_t ids = number(memory);
+    uint32_t count = number(100), id = bits();
+    CHECK("check_segment", (int)rule_check_segment(&q, row, ids, count) ==
+                           code(check_segment(s, row, ids, count)));
+    CHECK("check_filter", (int)rule_check_filter(&q, c.allowed, id) ==
+                          code(check_filter(s, c.allowed, id)));
     CHECK("slot", rule_slot(&q) == slot(s));
     CHECK("can_start", rule_can_start(&q) == can_start(s));
     enum error end = errors[rand() % 4];
