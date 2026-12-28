@@ -11,8 +11,9 @@ fp_cycles = 4
 mispredict_cycles = 5
 
 [vector]
+units = 1               # search units, each with its own core, streamer and SRAM
 vlen = 1024
-multipliers = 512       # FP16: eight query rows by 64 elements
+multipliers = 512       # in each unit, FP16: eight query rows by 64 elements
 vector_issue = 1        # vector instructions handed over per cycle
 queue = 16              # vector instructions waiting for their units
 dot_cycles = 8          # assumed: from reading the operands to the sum in its register
