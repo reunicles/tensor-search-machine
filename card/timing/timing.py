@@ -1,4 +1,4 @@
-"""How fast is one search unit, and what limits it?
+"""How fast are the search units, and what limits them?
 
 Compiles real search loops, runs them on Spike, checks their answers against NumPy, and
 feeds the traces to model.cpp with the sizes in card/chip.toml.
@@ -26,7 +26,7 @@ ENTRY_BYTES = 16  # one item in the item table
 
 # name: (query rows, width, fewest and most rows in an item, k, search loop)
 VLEN_FLAG = "-mrvv-vector-bits=zvl"  # the compiler then knows that a register has 1024 bits
-FIRST, MAXSIM, BATCH = 0, 1, 2  # the search loops in workload.c
+MAXSIM, BATCH = 1, 2  # the search loops in workload.c
 # name: (query rows, width, fewest and most rows in an item, k, search loop)
 SEARCHES = {
     "A. One query, 768 wide, one-row items": (1, 768, 1, 1, 10, BATCH),
@@ -106,18 +106,27 @@ def build(work, search):
     return program, used.nbytes, len(rows)
 
 
-def setting(memory="DDR5-4800", **changes):
-    """The model's settings from chip.toml, with changes."""
+def setting(memory="DDR5-4800", units=CHIP["vector"]["units"], **changes):
+    """The model's settings from chip.toml, with changes.
+
+    The model runs one unit. Each unit searches its own part of the items, and the units take
+    turns at the DRAM, so one of them gets an even share of it.
+    """
     dram = CHIP["dram"]
-    s = CHIP["core"] | CHIP["vector"] | CHIP["sram"]
-    s |= {"ghz": CHIP["clock"]["ghz"], "ring_bytes": CHIP["sram"]["bytes"]}
+    s = CHIP["core"] | CHIP["vector"] | CHIP["sram"] | {"units": units}
+    s |= {"ghz": CHIP["clock"]["ghz"], "ring_bytes": CHIP["sram"]["item_bytes"]}
     s |= {"dram_peak": dram["peak_gbs"][memory], "dram_rate": dram["measured_gbs"][memory]}
-    s |= {"dram_ns": dram["latency_ns"], "refresh_ns": dram["refresh_ns"]}
-    return s | changes
+    s |= {"dram_ns": dram["latency_ns"], "refresh_ns": dram["refresh_ns"]} | changes
+    s["dram_peak"] /= units
+    s["dram_rate"] /= units
+    return s
 
 
 def simulate(name, search, settings):
-    """Run one search once, and the model once for each setting. Returns results with GB/s."""
+    """Run one search once, and the model once for each setting.
+
+    Adds to each result the GB/s of items that all units search together.
+    """
     work = WORK / f"{name[0]}{search[-1]}"
     work.mkdir(parents=True, exist_ok=True)
     program, size, count = build(work, search)
@@ -142,7 +151,7 @@ def simulate(name, search, settings):
         # The first items fill the empty top-k lists, which a long search does only once.
         # In a short run the streamer may still live on what it read ahead, hence the limit.
         share = s["dram_rate"] / fixed["table_share"]
-        r["gbs"] = min(size / 2 / r["second_half"] * s["ghz"], share)
+        r["gbs"] = s["units"] * min(size / 2 / r["second_half"] * s["ghz"], share)
         r["bytes"], r["items"] = size, count
     return results
 
@@ -160,71 +169,55 @@ def main():
         cwd=SPIKE / "build",
     )
     subprocess.run([sys.executable, HERE / "test_model.py", WORK / "model"], check=True)
-    rings = [32 * KIB, 64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 2 * MIB]
-    clocks = [0.6, 0.8, 1.0, 1.2]
+    rings = [64 * KIB, 128 * KIB, 256 * KIB, 512 * KIB, MIB, 2 * MIB]
     plans = {  # table title: {column: settings}
-        "GB/s of items searched, by search loop and instructions": {
-            "simple loop": None,
-            "fast loop": setting(),
-            "fast loop, core starts 2 per cycle": setting(issue=2),
-            "2 per cycle, both may be vector": setting(issue=2, vector_issue=2),
-            "load-and-score instruction": setting(fuse=1),
-            "the same, DRAM never waits": setting(fuse=1, **FAST_DRAM),
+        "GB/s of items searched, by number of search units": {
+            "1 unit": setting(units=1),
+            "2 units": setting(units=2),
+            "4 units": setting(units=4),
+            "1 unit, DDR5-6400": setting("DDR5-6400", units=1),
+            "2 units, DDR5-6400": setting("DDR5-6400", units=2),
+            "4 units, DDR5-6400": setting("DDR5-6400", units=4),
+            "2 units, DRAM never waits": setting(units=2, **FAST_DRAM),
         },
-        "GB/s with the load-and-score instruction, by SRAM for items": {
-            f"{r // KIB} KiB": setting(fuse=1, ring_bytes=r) for r in rings
+        "GB/s by SRAM for items in each unit": {
+            f"{r // KIB} KiB": setting(ring_bytes=r) for r in rings
         },
-        "The same with DDR5-6400": {
-            f"{r // KIB} KiB": setting("DDR5-6400", fuse=1, ring_bytes=r) for r in rings
+        "The same with DDR5-6400 and a DRAM delay of 500 ns": {
+            f"{r // KIB} KiB": setting("DDR5-6400", ring_bytes=r, dram_ns=500) for r in rings
         },
-        "The same with DDR5-4800 and a DRAM delay of 500 ns": {
-            f"{r // KIB} KiB": setting(fuse=1, ring_bytes=r, dram_ns=500) for r in rings
+        "GB/s by clock": {f"{g} GHz": setting(ghz=g) for g in (0.6, 0.8, 1.0, 1.2)},
+        "GB/s if the assumed delays are wrong": {
+            f"multiply {d}, SRAM {m} cycles": setting(dot_cycles=d, sram_cycles=m)
+            for d, m in ((4, 4), (8, 8), (12, 8), (8, 16), (16, 16))
         },
-        "GB/s with the load-and-score instruction, by clock and memory": {
-            f"{g} GHz, {m}": setting(m, fuse=1, ghz=g)
-            for m in CHIP["dram"]["peak_gbs"]
-            for g in clocks
-        },
-        "GB/s with the load-and-score instruction, if the assumed delays are wrong": {
-            f"multiply {d}, SRAM {m} cycles": setting(fuse=1, dot_cycles=d, sram_cycles=m)
-            for d, m in ((4, 4), (8, 4), (8, 8), (12, 8), (8, 16), (16, 16))
+        "GB/s by rows on their way to the multipliers": {
+            f"{n} rows": setting(row_buffer=n) for n in (4, 8, 10, 16)
         },
     }
-    flat = [s for columns in plans.values() for s in columns.values() if s]
+    flat = [s for columns in plans.values() for s in columns.values()]
     with ThreadPoolExecutor(os.cpu_count()) as pool:
-        fast = {n: pool.submit(simulate, n, s, flat) for n, s in SEARCHES.items()}
-        simple = {n: pool.submit(simulate, n, (*s[:-1], FIRST), [setting()])
-                  for n, s in SEARCHES.items() if s[0] == 1 or s[-1] != BATCH}  # fmt: skip
-        fast = {n: iter(r.result()) for n, r in fast.items()}
-        simple = {n: r.result()[0] for n, r in simple.items()}
+        runs = {n: pool.submit(simulate, n, s, flat) for n, s in SEARCHES.items()}
+        results = {n: iter(r.result()) for n, r in runs.items()}
     everything = {}
     for title, columns in plans.items():
         print(f"\n{title}\n\n| Search | {' | '.join(columns)} |\n|---|{'---|' * len(columns)}")
         for name in SEARCHES:
-            row = {c: next(fast[name]) if s else simple.get(name) for c, s in columns.items()}
+            row = {c: next(results[name]) for c in columns}
             everything.setdefault(title, {})[name] = row
-            cells = [f"{r['gbs']:.1f}" if r and r["fits"] else "-" for r in row.values()]
+            cells = [f"{r['gbs']:.1f}" if r["fits"] else "-" for r in row.values()]
             print(f"| {name} | {' | '.join(cells)} |")
-    speeds = next(iter(everything.values()))
-    print_scans({n: row["the same, DRAM never waits"] for n, row in speeds.items()})
-    print_activity({n: row["load-and-score instruction"] for n, row in speeds.items()})
+    print_scans(next(iter(everything.values())))
+    print_activity({n: row["1 unit"] for n, row in next(iter(everything.values())).items()})
     (WORK / "results.json").write_text(json.dumps(everything, indent=1))
 
 
-def print_scans(fast):
-    """64 GB scans with several units, each with its own SRAM. They only share the DRAM."""
-    print("\nSeconds to scan 64 GB with the load-and-score instruction\n")
-    memories = CHIP["dram"]["measured_gbs"]
-    print(
-        "| Search |",
-        " | ".join(f"{u} unit{'s' * (u > 1)}, {m}" for m in memories for u in (1, 2, 4)),
-        "|",
-    )
-    print("|---|" + "---|" * 3 * len(memories))
-    for name, r in fast.items():
-        share = 1 + ENTRY_BYTES * r["items"] / r["bytes"]
-        rates = [min(u * r["gbs"], dram / share) for dram in memories.values() for u in (1, 2, 4)]
-        print(f"| {name} |", " | ".join(f"{64 / rate:.2f}" for rate in rates), "|")
+def print_scans(speeds):
+    columns = list(next(iter(speeds.values())))[:-1]
+    print(f"\nSeconds to scan 64 GB\n\n| Search | {' | '.join(columns)} |")
+    print("|---|" + "---|" * len(columns))
+    for name, row in speeds.items():
+        print(f"| {name} |", " | ".join(f"{64 / row[c]['gbs']:.2f}" for c in columns), "|")
 
 
 def print_activity(fast):

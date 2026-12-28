@@ -1,0 +1,163 @@
+addrmap gpio {
+    addrmap {
+        reg {
+            field {
+                sw = rw;
+                onwrite = woclr;
+                hw = rw;
+                desc = "raised if any of GPIO pin detects configured interrupt mode";
+            } GPIO[31:0] = 0x0;
+        } INTR_STATE @ 0x0;
+        reg {
+            field {
+                sw = rw;
+                hw = r;
+                desc = "Enable interrupt when corresponding bit in !!INTR_STATE.gpio is set.";
+            } GPIO[31:0] = 0x0;
+        } INTR_ENABLE @ 0x4;
+        reg {
+            field {
+                sw = w;
+                hw = r;
+                swmod = true;
+                desc = "Write 1 to force corresponding bit in !!INTR_STATE.gpio to 1.";
+            } GPIO[31:0] = 0x0;
+        } external INTR_TEST @ 0x8;
+        reg {
+            field {
+                sw = w;
+                hw = r;
+                swmod = true;
+                desc = "Write 1 to trigger one alert event of this kind.";
+            } FATAL_FAULT[0:0] = 0x0;
+            field {
+                sw = rw;
+                onwrite = wzc;
+                hw = na;
+                desc = "Write 0 to disable alert testing until the next reset.";
+            } REGWEN[31:31] = 0x1;
+        } external ALERT_TEST @ 0xC;
+        reg {
+            field {
+                sw = r;
+                hw = w;
+            } DATA_IN[31:0];
+        } DATA_IN @ 0x10;
+        reg {
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+            } DIRECT_OUT[31:0];
+        } external DIRECT_OUT @ 0x14;
+        reg {
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+                desc = "Write data value[15:0].
+
+                Value to write into DATA_OUT[i], valid in the presence of mask[i]==1";
+            } DATA[15:0];
+            field {
+                sw = w;
+                hw = rw;
+                swmod = true;
+                desc = "Write data mask[15:0].
+
+                A value of 1 in mask[i] allows the updating of DATA_OUT[i], 0 <= i <= 15";
+            } MASK[31:16];
+        } external MASKED_OUT_LOWER @ 0x18;
+        reg {
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+                desc = "Write data value[31:16].
+
+                   Value to write into DATA_OUT[i], valid in the presence of mask[i]==1";
+            } DATA[15:0];
+            field {
+                sw = w;
+                hw = rw;
+                swmod = true;
+                desc = "Write data mask[31:16].
+
+                A value of 1 in mask[i] allows the updating of DATA_OUT[i], 16 <= i <= 31";
+            } MASK[31:16];
+        } external MASKED_OUT_UPPER @ 0x1C;
+        reg {
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+            } DIRECT_OE[31:0];
+        } external DIRECT_OE @ 0x20;
+        reg {
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+                desc = "Write OE value[15:0].
+
+                Value to write into DATA_OE[i], valid in the presence of mask[i]==1";
+            } DATA[15:0];
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+                desc = "Write OE mask[15:0].
+
+                A value of 1 in mask[i] allows the updating of DATA_OE[i], 0 <= i <= 15";
+            } MASK[31:16];
+        } external MASKED_OE_LOWER @ 0x24;
+        reg {
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+                desc = "Write OE value[31:16].
+
+                Value to write into DATA_OE[i], valid in the presence of mask[i]==1";
+            } DATA[15:0];
+            field {
+                sw = rw;
+                hw = rw;
+                swmod = true;
+                desc = "Write OE mask[31:16].
+
+                A value of 1 in mask[i] allows the updating of DATA_OE[i], 16 <= i <= 31";
+            } MASK[31:16];
+        } external MASKED_OE_UPPER @ 0x28;
+        reg {
+            field {
+                sw = rw;
+                hw = r;
+            } INTR_CTRL_EN_RISING[31:0] = 0x0;
+        } INTR_CTRL_EN_RISING @ 0x2C;
+        reg {
+            field {
+                sw = rw;
+                hw = r;
+            } INTR_CTRL_EN_FALLING[31:0] = 0x0;
+        } INTR_CTRL_EN_FALLING @ 0x30;
+        reg {
+            field {
+                sw = rw;
+                hw = r;
+            } INTR_CTRL_EN_LVLHIGH[31:0] = 0x0;
+        } INTR_CTRL_EN_LVLHIGH @ 0x34;
+        reg {
+            field {
+                sw = rw;
+                hw = r;
+            } INTR_CTRL_EN_LVLLOW[31:0] = 0x0;
+        } INTR_CTRL_EN_LVLLOW @ 0x38;
+        reg {
+            field {
+                sw = rw;
+                hw = r;
+            } CTRL_EN_INPUT_FILTER[31:0] = 0x0;
+        } CTRL_EN_INPUT_FILTER @ 0x3C;
+    } none @ 0x0;
+};

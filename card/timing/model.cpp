@@ -36,7 +36,7 @@ constexpr int REG_BYTES = 128;  // VLEN = 1024
 
 // ---- The trace ----
 
-enum Kind : uint8_t { ALU, MUL, DIV, FP, LOAD, STORE, BRANCH, JUMP, V_LOAD, V_STORE, V_DOT, V_TOPK, V_SUM, V_OP };
+enum Kind : uint8_t { ALU, MUL, DIV, FP, LOAD, STORE, BRANCH, JUMP, V_LOAD, V_STORE, V_LOAD_DOT, V_DOT, V_TOPK, V_SUM, V_OP };
 struct Regs { uint8_t first, count; };
 struct Op {
   Kind kind = ALU;
@@ -108,6 +108,10 @@ static Op decode(u64 pc, uint32_t w, uint32_t vl, uint32_t vtype, u64 address) {
       } else if (f3 == 2) {  // ts.vfwbdot.vv
         o.kind = V_DOT; o.elements = vl;
         o.vin[0] = {rs1, 1}; o.vin[1] = {uint8_t(rs2 & 24), 8}; o.vin[2] = o.vout = {rd, 1};
+      } else if (f3 == 3) {  // ts.vlfwbdot: address step in rs2, result address in rs1
+        o.kind = V_LOAD_DOT; o.elements = vl; o.bytes = vl * 2;
+        o.in[0] = rs1; o.in[1] = rs2; o.out[0] = rs1;
+        o.vin[1] = {uint8_t((w >> 25 & 3) * 8), 8}; o.vin[2] = o.vout = {rd, 1};
       } else {  // ts.vtopk.vfx
         o.kind = V_TOPK; o.in[0] = f(rs1); o.in[1] = rs2;
         o.vin[0] = o.vout = {rd, regs(vl * 8)};
@@ -271,13 +275,15 @@ static void run(const std::vector<Op> &trace, const Config &c) {
   const u64 width = u64(c["issue"]), vector_width = u64(c["vector_issue"]), queue = u64(c["queue"]);
   const u64 sram_latency = u64(c["sram_cycles"]), dot_latency = u64(c["dot_cycles"]);
   const u64 dot_elements = u64(c["multipliers"]) / 8;
-  const bool fuse = c["fuse"] != 0;
+  // Rows that ts.vlfwbdot has loaded, or is loading, and not yet scored.
+  std::vector<u64> row_buffer(static_cast<u64>(c["row_buffer"]), 0);
+  size_t next_row = 0;
 
   // The first stream address still needed after each instruction, to know what can be freed.
   std::vector<u64> still_needed(trace.size() + 1, stream_end);
   for (size_t i = trace.size(); i-- > 0;) {
     still_needed[i] = still_needed[i + 1];
-    if (trace[i].kind == V_LOAD && stream.contains(trace[i].address))
+    if ((trace[i].kind == V_LOAD || trace[i].kind == V_LOAD_DOT) && stream.contains(trace[i].address))
       still_needed[i] = std::min(still_needed[i], trace[i].address);
   }
   size_t freed_chunks = 0;
@@ -286,6 +292,7 @@ static void run(const std::vector<Op> &trace, const Config &c) {
   u64 now = 0;                          // the cycle in which the core starts instructions
   u64 used = 0, used_vector = 0, used_memory = 0;  // slots taken in that cycle
   u64 memory_free = 0, dot_free = 0, op_free = 0, stores_done = 0, end = 0;
+  u64 last_start = 0;
   std::vector<u64> waiting(queue, 0);   // start times of the last vector instructions
   size_t slot = 0;
   std::map<uint32_t, int> predictor;    // two bits for each branch
@@ -299,7 +306,7 @@ static void run(const std::vector<Op> &trace, const Config &c) {
     if (t > now) { now = t; used = used_vector = used_memory = 0; }
   };
   // Returns false if the data can never arrive, because the ring holds only data still in use.
-  auto start_vector = [&](const Op &o, u64 issued) {
+  auto start_vector = [&](const Op &o, u64 issued, bool queued = true) {
     u64 start = issued + 1;
     for (const Regs &r : o.vin)
       for (int i = 0; i < r.count; i++) start = max(start, vector_ready[(r.first + i) & 31]);
@@ -325,7 +332,7 @@ static void run(const std::vector<Op> &trace, const Config &c) {
       register_reads += r.count;
     }
     register_writes += o.vout.count;
-    vector_instructions++;
+    vector_instructions += queued;
     if (o.kind == V_LOAD || o.kind == V_STORE) {
       u64 first = o.address / REG_BYTES, count = (o.address + max(o.bytes, 1u) - 1) / REG_BYTES - first + 1;
       u64 t = start;
@@ -360,8 +367,24 @@ static void run(const std::vector<Op> &trace, const Config &c) {
       end = max(end, done);
       if (o.kind == V_DOT) { dots++; multiplies += 8 * o.elements; }
     }
-    waiting[slot] = start;
-    slot = (slot + 1) % queue;
+    last_start = start;
+    if (queued) {
+      waiting[slot] = start;
+      slot = (slot + 1) % queue;
+    }
+    return true;
+  };
+  // ts.vlfwbdot is a load into the row buffer and a score out of it.
+  auto start_load_dot = [&](const Op &o, u64 issued) {
+    Op load, dot;
+    load.kind = V_LOAD; load.address = o.address; load.bytes = o.bytes;
+    dot.kind = V_DOT; dot.elements = o.elements; dot.vin[1] = o.vin[1]; dot.vin[2] = dot.vout = o.vout;
+    // A load starts only once there is a free place for its row.
+    memory_free = max(memory_free, row_buffer[next_row]);
+    if (!start_vector(load, issued)) return false;
+    start_vector(dot, max(issued, last_start + sram_latency - 1), false);
+    row_buffer[next_row] = last_start;
+    next_row = (next_row + 1) % row_buffer.size();
     return true;
   };
 
@@ -380,18 +403,11 @@ static void run(const std::vector<Op> &trace, const Config &c) {
     instructions++;
 
     if (vector) {
-      if (!start_vector(o, now)) {
+      if (o.kind == V_LOAD_DOT ? !start_load_dot(o, now) : !start_vector(o, now)) {
         puts("{\"fits\": false}");
         return;
       }
-      // One instruction that loads a row, steps the address and scores the row.
-      if (fuse && o.kind == V_LOAD && i + 2 < trace.size() && trace[i + 1].kind == ALU &&
-          trace[i + 1].out[0] == o.in[0] && trace[i + 2].kind == V_DOT && trace[i + 2].vin[0].first == o.vout.first) {
-        scalar_ready[o.in[0]] = now + 1;
-        start_vector(trace[i + 2], now);
-        vector_instructions--;
-        i += 2;
-      }
+      if (o.kind == V_LOAD_DOT) scalar_ready[o.in[0]] = now + 1;
       while (freed_chunks < stream.freed.size() &&
              (freed_chunks + 1) * stream.chunk_lines * REG_BYTES <= still_needed[i + 1] - stream_base)
         stream.freed[freed_chunks++] = double(memory_free);

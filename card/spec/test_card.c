@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Runs the C code that Sail makes from card.sail. First it checks that a ts_command laid
+// Runs the C code that Sail makes from card.sail and chip.sail. First it checks that a ts_command laid
 // out by the C compiler reads the same through the spec. Then it walks one card through
-// start-up, commands, an error and a reset.
+// start-up, commands, an error and a reset, and does the same with the blocks inside the chip.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "card_model.h"
+#include "chip_registers.h"
 #include "command.h"
 #include "registers.h"
 
@@ -107,11 +108,52 @@ static void check_one_card(void) {
   EXPECT(!tail_is_legal(write_tail(card, 0x20)));
 }
 
+static void check_inside(void) {
+  const uint64_t memory = 64ull << 30;
+  struct inner_queue q = {.c = after_reset(memory, 128)};
+  for (int step = 0; step < 4; step++) q.c = start_up_step(q.c, true);
+  q.c = write_tail(write_enable(q.c, true), 2);
+
+  // The driver resets the units while a command runs. The firmware then ends it with an error.
+  q = claim(q);
+  EXPECT(q.c.busy && !may_claim(q));
+  q = ask_for_reset(q);
+  EXPECT(q.reset_units && q.c.busy);
+  q = finish(q, TS_ERROR_CODE_UNIT_RESET, false);
+  EXPECT(!q.reset_units && q.c.head == 0 && q.c.error == TS_ERROR_CODE_UNIT_RESET);
+
+  // A PCIe reset ends the command by itself. finish comes too late and does nothing.
+  q.c = clear_error(q.c);
+  q = pcie_reset(claim(q));
+  EXPECT(q.function_reset && !q.c.busy && finish(q, 0, false).c.head == 0);
+  q = confirm_pcie_reset(q);
+  q.c = write_tail(write_enable(q.c, true), 1);
+  EXPECT(may_claim(q) && finish(claim(q), 0, false).c.head == 1);
+
+  // One copy runs, two wait, and one more is refused. The refusal shows when all are over.
+  struct engine e = idle_engine(UNIT);
+  for (int i = 0; i < 4; i++) e = go(e);
+  EXPECT(e.waiting == TS_ENGINES_ROOM && read_status(e) == TS_ENGINE_STATUS_BUSY);
+  for (int i = 0; i < 3; i++) e = copy_over(e, TS_ENGINE_STATUS_OK);
+  EXPECT(e.finished == 3 && read_status(e) == TS_ENGINE_STATUS_NO_ROOM);
+  e = copy_over(go(go(e)), TS_ENGINE_STATUS_CARD_MEMORY);
+  EXPECT(e.finished == 3 && !e.waiting && read_status(e) == TS_ENGINE_STATUS_CARD_MEMORY);
+  EXPECT(read_status(go(e)) == TS_ENGINE_STATUS_BUSY);
+
+  // The addresses in the C header mean the same in the spec.
+  EXPECT(region_of(TS_QUEUE_FINISH) == AT_queue && region_of(TS_UART_STATUS) == AT_uart);
+  EXPECT(region_of(TS_ENGINE_GO(TS_MAP_STREAMER + TS_MAP_STREAMER_BYTES)) == AT_streamer);
+  EXPECT(may_reach(MAIN_CORE, TS_SYSTEM_WATCHDOG) && !may_reach(HOST, TS_SYSTEM_WATCHDOG));
+  EXPECT(may_reach(HOST, TS_MAP_DRAM) && !may_reach(HOST, TS_MAP_SRAM));
+  EXPECT(first_choice(0, false, false) == MAIN && next_choice(MAIN, false) == BACKUP);
+}
+
 int main(void) {
   model_init();
   check_layout();
   check_one_card();
+  check_inside();
   model_fini();
-  puts("   1,000 random commands and one card's life match");
+  puts("   1,000 random commands and one card's life match, inside and out");
   return 0;
 }

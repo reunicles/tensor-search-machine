@@ -8,6 +8,7 @@
 #pragma once
 
 #include <riscv_vector.h>
+#include <stddef.h>
 #include <stdint.h>
 
 // Item table entry read by ts.ldshape.
@@ -93,3 +94,16 @@ static inline vfloat32m1_t ts_dot8(vfloat32m1_t acc, vfloat16m8_t eight_rows,
           : "+&vr"(accs)                                                       \
           : "vr"(row), "vr"(eight_rows), "r"((size_t)(vl)), "i"(reg), "i"(block) \
           : "vl", "vtype")
+
+// ts.vlfwbdot: like ts_dot8 with a row from memory. *row then moves on by step bytes.
+static inline vfloat32m1_t ts_load_dot8(vfloat32m1_t acc, vfloat16m8_t eight_rows,
+                                        const _Float16 **row, ptrdiff_t step, size_t vl) {
+  __asm__(TS_REGS
+          "vsetvli zero, %4, e16, m1, ta, ma\n"
+          ".4byte 0x0000300b | (.Lts_%0 << 7) | (.Lts_%1 << 15) | (.Lts_%3 << 20) | "
+          "(.Lts_%2 / 8 << 25)"
+          : "+&vr"(acc), "+&r"(*row)
+          : "vr"(eight_rows), "r"(step), "r"(vl)
+          : "vl", "vtype", "memory");
+  return acc;
+}
