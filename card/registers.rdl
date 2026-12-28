@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Registers of the tensor search card, in PCIe BAR 0. Draft 0.3.
+// Registers of the tensor search card, in PCIe BAR 0. Draft 0.4.
 // Proposed, waiting for the test board review: the second window, card_window, direct_copy
 // and the error codes.
 addrmap ts_card {
@@ -8,6 +8,12 @@ addrmap ts_card {
           tail. The card fetches them, runs them in order, and moves the head.
           A command starts only after the one before it has finished, and a COPY has
           finished only when all its writes are confirmed.
+
+          When a command fails, the queue stops and ring_head stays at that command. The
+          driver may then rewrite any command from ring_head on. Writing 1 to the error bit
+          starts the queue again at ring_head, so the driver first replaces the failed command.
+          Writing reset_units abandons the running command, which then fails with unit_reset.
+
           Every card has the same registers: the simulator, each FPGA card and the chip.
           Software reads the sizes, and never decides by the kind of card.
 
@@ -22,6 +28,7 @@ addrmap ts_card {
     bad_card_address = 2 { desc = "Outside the card's memory"; };
     card_memory = 3 { desc = "The card's DRAM returned data it could not correct"; };
     pcie_read = 4 { desc = "Host memory or another device failed to answer a read"; };
+    unit_reset = 5 { desc = "The driver reset the search units while the command ran"; };
   };
 
   default regwidth = 64;
@@ -31,7 +38,7 @@ addrmap ts_card {
 
   reg { name = "Identity";
         field { hw = na; desc = "Always 0x54534331, 'TSC1'"; } magic[31:0] = 32'h54534331;
-        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0003;
+        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0004;
         field { hw = na; desc = "Changes when old software would break"; } major[63:48] = 16'h0000; } id @ 0x00;
   reg { name = "Card memory in bytes"; field {} bytes[63:0]; } memory_size @ 0x08;
   reg { name = "Sizes"; field { desc = "On-chip tile buffer in KiB"; } tile_kib[31:0];
@@ -50,8 +57,8 @@ addrmap ts_card {
   reg { name = "Command ring size, as a power of two";
         field { sw = rw; hw = r; } log2_entries[4:0] = 0; } ring_size @ 0x30;
   reg { name = "Next command the driver will write";
-        field { sw = rw; hw = r; swmod; } index[31:0] = 0; } ring_tail @ 0x38;
-  reg { name = "Next command the card will run"; field {} index[31:0]; } ring_head @ 0x40;
+        field { sw = rw; hw = r; swmod; desc = "Counts up and wraps at 2^32; the low bits pick the ring entry"; } index[31:0] = 0; } ring_tail @ 0x38;
+  reg { name = "Next command the card will run"; field { desc = "Counts like ring_tail, and keeps its value while enable is 0"; } index[31:0]; } ring_head @ 0x40;
   reg { name = "Interrupt"; field { sw = rw; hw = r; desc = "1 raises an interrupt on SIGNAL and on errors"; } enable[0:0] = 0;
       } interrupt @ 0x48;
   reg { name = "Search units"; field { desc = "Number of search units"; } units[15:0];
