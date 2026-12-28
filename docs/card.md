@@ -254,6 +254,7 @@ terms: only the performance counters exist, as registers in the spec.
 | JTAG | Stopping and stepping the RISC-V core, and reading memory | Required |
 | UART | The firmware's log, even when PCIe is down | Required |
 | GPIO, 8 pins | Start-up mode, status lights, lab triggers and warnings, listed below | Required |
+| Board clock input | 100 MHz from an oscillator on the board. Runs the boot ROM, UART, GPIO and flash, so that they work without the slot's clock | Proposed |
 | PCIe side signals | Slot reset, reference clock, and SMBus for health readings by the server | Proposed |
 | Power control and sensors | Voltage and temperature, and shutdown if the card is too hot | Proposed |
 | PCIe and DDR5 loopback | Tuning the fast links in the lab, with a readout of signal quality | Proposed |
