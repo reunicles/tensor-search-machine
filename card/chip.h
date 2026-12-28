@@ -27,6 +27,8 @@
 #define TS_MAP_STREAMER_BYTES        0x0000001000ull
 #define TS_MAP_DMA                   0x0040002000ull
 #define TS_MAP_DMA_BYTES             0x0000001000ull
+#define TS_MAP_QUEUE                 0x0040003000ull
+#define TS_MAP_QUEUE_BYTES           0x0000001000ull
 #define TS_MAP_PCIE_SETUP            0x0050000000ull
 #define TS_MAP_PCIE_SETUP_BYTES      0x0001000000ull
 #define TS_MAP_DRAM_SETUP            0x0051000000ull
