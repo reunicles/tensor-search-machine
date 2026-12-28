@@ -57,7 +57,9 @@ To break the card, tests write to a few extra registers that only the simulated 
 
 ## Good to know
 
-- The driver needs Linux 6.19 or later.
+- The driver needs Linux 6.19 or later. The tests run on 7.3. They also pass on 6.19, except that
+  a kernel built with `DMA_API_DEBUG` warns when two copies use the same host memory at once.
+  Linux 7.0 added the flag that says this is intended.
 - After a failure the stream stops, as in CUDA. Other streams go on, and a new stream works.
 - `timeout_ms` of the module is how long a copy, or one query of a search, may take before the
   driver resets the search units. It starts at 30 seconds.
