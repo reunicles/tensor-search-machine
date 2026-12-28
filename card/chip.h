@@ -5,6 +5,9 @@
 #ifndef TS_CHIP_H
 #define TS_CHIP_H
 
+#define TS_CHIP_SEARCH_UNITS         1
+#define TS_CHIP_MULTIPLIERS          512  // in each unit
+
 #define TS_MAP_BOOT_ROM              0x0000010000ull
 #define TS_MAP_BOOT_ROM_BYTES        0x0000010000ull
 #define TS_MAP_TIMER                 0x0002000000ull
