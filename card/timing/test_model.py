@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 SETTINGS = {
-    "issue": 1, "vector_issue": 1, "queue": 16, "fuse": 0, "multipliers": 512, "banks": 8,
+    "issue": 1, "vector_issue": 1, "queue": 16, "row_buffer": 10, "multipliers": 512, "banks": 8,
     "load_cycles": 3, "fp_cycles": 4, "mispredict_cycles": 5, "dot_cycles": 8, "sram_cycles": 8,
     "ghz": 1, "ring_bytes": 1 << 20, "dram_peak": 76.8, "dram_rate": 70.3, "dram_ns": 120,
     "refresh_ns": 3900, "table_share": 1, "stream_base": 0x81000000, "stream_bytes": 0,
@@ -26,6 +26,11 @@ def load(rd, rs1):
 
 def dot(total, row, group):
     return 0x0200200B | total << 7 | row << 15 | group << 20, " c3104_vl 0x40"
+
+
+def load_and_score(total, group, block=0):  # address in x6, step in x7
+    word = 0x0000300B | total << 7 | 6 << 15 | 7 << 20 | group // 8 << 25 | block << 27
+    return word, f" c3104_vl 0x40 mem 0x{SRAM:016x}"
 
 
 def load_eight_registers(vd, rs1, address):  # vl8re8.v, 1,024 bytes
@@ -62,7 +67,13 @@ def main():
             [load_eight_registers(16, 6, SRAM), dot(24, 8, 16)],
             {},
         ),
-    }
+        # Loads start in cycles 1 to 4, scores 8 cycles later, and the last one takes 9.
+        "four rows loaded and scored": (21, [load_and_score(24 + i, 16) for i in range(4)], {}),
+        # The second load starts when the first row is scored, in cycle 9.
+        "room for one row": (26, [load_and_score(24 + i, 16) for i in range(2)], {"row_buffer": 1}),
+        # Into one sum, scores start in cycles 9, 17 and 25.
+        "three rows into one sum": (34, [load_and_score(24, 16)] * 3, {}),
+    }  # fmt: skip
     for name, (expected, instructions, changes) in by_hand.items():
         got = run(instructions, **changes)["cycles"]
         if got != expected:

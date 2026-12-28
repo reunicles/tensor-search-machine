@@ -1,0 +1,271 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// The chip's inner registers: what its own firmware uses, and the host never sees. Draft 0.1.
+//
+// registers.rdl has the registers that the driver uses. These are the blocks we write. The
+// UART, pins, flash and I2C/I3C blocks are open source, and their register files are in
+// card/blocks/. Where each block sits is in chip.toml. How the blocks behave is in
+// card/spec/chip.sail and docs/chip.md.
+//
+// The simulator, the FPGA cards and the chip all have these registers. What a supplier's
+// PCIe, DDR5 or clock block needs besides them sits in the *_setup windows of chip.toml.
+//
+// Registers below address 0x4000_0000 are read and written 32 bits at a time, except the
+// timer's. That one and the others take 64. Unused bits read as 0, and writing to them does
+// nothing. A read or write of another size, or where no register is, traps.
+
+// ---------------------------------------------------------------------------- 64-bit blocks
+
+addrmap ts_queue #(longint unsigned UNITS = 2, longint unsigned SRAM_BYTES = 2097152) {
+  name = "Command queue";
+  desc = "The firmware's side of the driver's command queue. The hardware keeps head, tail,
+          busy and error, as card.sail says. The firmware takes one command at a time, runs it
+          and reports how it ended. It also fills in here what the driver reads about the card.";
+  default regwidth = 64;
+  default sw = rw;
+  default hw = r;
+
+  reg { name = "What the queue wants from the firmware";
+        field { sw = r; hw = w; desc = "A command waits and may start"; } can_start[0:0];
+        field { sw = r; hw = w; desc = "The driver wrote reset_units while this command ran. Goes away
+                with claim and finish"; } reset_units[1:1];
+        field { onwrite = woclr; hw = w; hwset; desc = "PCIe was reset. The running command is void and none
+                starts until the firmware writes 1 here"; } function_reset[2:2] = 0;
+      } events @ 0x00;
+  reg { name = "Take the next command";
+        desc = "Reading it is the action. If a command may start, the card becomes busy and the read
+                returns 1. Otherwise it returns 0 and changes nothing.";
+        field { sw = r; hw = w; swacc; } claimed[0:0]; } claim @ 0x08;
+  reg { name = "PCIe address of the command at ring_head";
+        field { sw = r; hw = w; } address[63:0]; } entry @ 0x10;
+  reg { name = "End the running command";
+        desc = "Without an error the head moves on. With one the queue stops there. Does nothing if no
+                command runs.";
+        field { sw = w; swmod; desc = "error_code of registers.rdl"; } error[7:0] = 0;
+        field { sw = w; desc = "The command was a SIGNAL, which raises an interrupt"; } was_signal[8:8] = 0;
+      } finish @ 0x18;
+
+  reg { name = "Card memory in bytes, for the driver"; field {} bytes[63:0] = 0; } memory_size @ 0x40;
+  reg { name = "Sizes, for the driver"; field {} tile_kib[31:0] = 0; field {} max_k[47:32] = 0; } sizes @ 0x48;
+  reg { name = "Search units, for the driver"; field {} units[15:0] = 0; field {} multipliers[31:16] = 0;
+        field {} port_bytes[47:32] = 0; } search_units @ 0x50;
+  reg { name = "Features, for the driver"; field {} bits[63:0] = 0; } features @ 0x58;
+  reg { name = "Clock of the search units in kHz, for the driver"; field {} khz[31:0] = 0; } clock @ 0x60;
+  reg { name = "Kind of card, for the driver"; field {} platform[7:0] = 0; } platform @ 0x68;
+  reg { name = "Size of the PCIe window onto card memory, for the driver"; field {} bytes[63:0] = 0; } card_window @ 0x70;
+  reg { name = "The seven registers above are filled in";
+        desc = "The driver reads them as 0 until this is 1. The firmware changes none of them afterwards.";
+        field {} ready[0:0] = 0; } ready @ 0x78;
+
+  regfile {
+    name = "Hand-over to one search unit";
+    reg { name = "Start the unit's program on the next search";
+          desc = "Any write. Sets done to 0 and wakes the unit's core.";
+          field { sw = w; swmod; } go[0:0] = 0; } go @ 0x0;
+    reg { name = "How the search ended";
+          desc = "The unit's core writes 1 plus the error code. 0 from go until then, and 1 after a reset.";
+          field { hw = rw; we; swmod; } done[8:0] = 1; } done @ 0x8;
+  } search[UNITS] @ 0x80 += 0x10;
+
+  reg { name = "SRAM of each search unit in bytes";
+        field { sw = r; hw = na; } bytes[63:0] = SRAM_BYTES; } sram_bytes @ 0xc0;
+  reg { name = "Reset the search units";
+        desc = "Any write stops the DMA engine and every streamer, drops their waiting copies, sets every
+                done to 1 and restarts the units' cores at start. SRAM and DRAM keep their contents.
+                Reads 1 until the last write of a stopped copy has landed.";
+        field { hw = rw; we; swmod; } busy[0:0] = 0; } reset_units @ 0xc8;
+  reg { name = "Where the boot ROM sends the search units' cores";
+        desc = "0 after a reset: they wait in the ROM.";
+        field {} address[63:0] = 0; } start @ 0xd0;
+};
+
+addrmap ts_engine {
+  name = "Copy engine";
+  desc = "One DMA engine for the whole chip, and one streamer in each search unit. Both have these
+          registers. Write source, target and bytes, then go. The engine keeps its own copy of the
+          four, so the next copy can be written while one runs. A copy is over when all its writes
+          have landed. Copies to a PCIe address are over when the writes have left the chip,
+          because PCIe does not confirm them.
+
+          Copies start in order, but a later one may read before an earlier one has written.
+          Firmware that needs the result of a copy waits until finished has counted it.
+
+          Addresses are the ones that the cores use, unless a flag says PCIe. A streamer only
+          copies from DRAM to the SRAM of its own unit, and ignores the flags.";
+  enum engine_status_e {
+    ok = 0 { desc = "Nothing runs, and the last copy worked"; };
+    busy = 1 { desc = "Copies are running or waiting"; };
+    card_memory = 2 { desc = "DRAM or SRAM returned data that could not be corrected"; };
+    pcie_read = 3 { desc = "Host memory or another device failed to answer a read"; };
+    bad_address = 4 { desc = "The engine cannot reach an address. A bug in the firmware"; };
+    no_room = 5 { desc = "go was written while room was 0. That copy was ignored"; };
+  };
+  default regwidth = 64;
+  default sw = rw;
+  default hw = r;
+
+  reg { name = "Read from"; field {} address[63:0] = 0; } source @ 0x00;
+  reg { name = "Write to"; field {} address[63:0] = 0; } target @ 0x08;
+  reg { name = "Length"; field { desc = "Any number. 0 is a copy that is over at once"; } bytes[63:0] = 0; } bytes @ 0x10;
+  reg { name = "Start the copy";
+        field { sw = w; swmod; desc = "source is a PCIe address"; } source_is_pcie[0:0] = 0;
+        field { sw = w; desc = "target is a PCIe address"; } target_is_pcie[1:1] = 0; } go @ 0x18;
+  reg { name = "Status";
+        desc = "After an error the waiting copies are dropped. The error stays until the next go.";
+        field { sw = r; hw = w; encode = engine_status_e; } status[7:0]; } status @ 0x20;
+  reg { name = "Copies that worked since the last reset"; desc = "Wraps at 2^32.";
+        field { sw = r; hw = w; } count[31:0]; } finished @ 0x28;
+  reg { name = "How many more copies the engine can take now"; field { sw = r; hw = w; } copies[7:0]; } room @ 0x30;
+};
+
+addrmap ts_pcie {
+  name = "PCIe";
+  desc = "What the firmware needs from the PCIe block on every card. The supplier's own registers
+          are in pcie_setup, and only the support layer of a card touches those.";
+  default regwidth = 64;
+  default sw = rw;
+  default hw = r;
+  reg { name = "Control";
+        field { desc = "1 lets the link train. Set the window first"; } link_enable[0:0] = 0; } control @ 0x00;
+  reg { name = "Status"; default sw = r; default hw = w;
+        field { desc = "The link carries data"; } link_up[0:0];
+        field { desc = "PCIe generation in use"; } generation[7:4];
+        field { desc = "Lanes in use"; } lanes[13:8];
+        field { desc = "The host lets the card read and write its memory"; } bus_master[16:16];
+        field { desc = "The slot holds its reset"; } slot_reset[17:17]; } status @ 0x08;
+  reg { name = "Size of the window onto card memory";
+        desc = "Set before link_enable, because the host reads it when it starts.";
+        field { desc = "As a power of two: 36 is 64 GB, 28 is 256 MB"; } log2_bytes[5:0] = 36; } window @ 0x10;
+  reg { name = "Limits the host has set"; default sw = r; default hw = w;
+        field { desc = "Largest read the card may ask for, in bytes"; } read_bytes[15:0];
+        field { desc = "Largest write the card may send, in bytes"; } write_bytes[31:16]; } limits @ 0x18;
+  reg { name = "Reads that nobody answered, since the last reset"; field { sw = r; hw = w; } count[31:0]; } failed_reads @ 0x20;
+  reg { name = "Link errors that PCIe repaired by sending again"; field { sw = r; hw = w; } count[31:0]; } repaired @ 0x28;
+};
+
+addrmap ts_memory {
+  name = "Memory";
+  desc = "What the firmware needs from the DDR5 controllers on every card, and the errors of DRAM
+          and SRAM. The supplier's own registers are in dram_setup, and only the support layer of
+          a card touches those.";
+  default regwidth = 64;
+  default sw = r;
+  default hw = w;
+  reg { name = "Status";
+        field { desc = "Both DIMMs are tuned and can be used"; } trained[0:0];
+        field { desc = "Tuning failed. The supplier's registers say why"; } failed[1:1];
+        field { desc = "The fill is running"; } filling[2:2]; } status @ 0x00;
+  reg { name = "Usable DRAM in bytes"; field {} bytes[63:0]; } size @ 0x08;
+  reg { name = "Write zeros to all of DRAM";
+        desc = "Any write. Memory with error correction has to be written once before it is read,
+                because its check bits start as noise. The firmware does this before it sets ready.";
+        field { sw = w; hw = r; swmod; } go[0:0] = 0; } fill @ 0x10;
+  reg { name = "DRAM errors that were corrected"; field {} count[31:0]; } dram_corrected @ 0x18;
+  reg { name = "DRAM errors that could not be corrected"; field {} count[31:0]; } dram_failed @ 0x20;
+  reg { name = "SRAM errors that were corrected"; field {} count[31:0]; } sram_corrected @ 0x28;
+  reg { name = "SRAM errors that could not be corrected"; field {} count[31:0]; } sram_failed @ 0x30;
+  reg { name = "Address of the first error that could not be corrected"; desc = "0 if there was none.";
+        field {} address[63:0]; } first_failed @ 0x38;
+  reg { name = "Set the four counts and first_failed to 0"; field { sw = w; hw = r; swmod; } go[0:0] = 0; } clear @ 0x40;
+};
+
+// ---------------------------------------------------------------------------- 32-bit blocks
+
+addrmap ts_system {
+  name = "System control";
+  desc = "Clocks, resets, watchdog, temperature and voltage. It runs from the board's 100 MHz
+          oscillator, so it works before any other clock does. The clock generator's own
+          registers are in clock_setup.";
+  enum clock_source_e {
+    board = 0 { desc = "The board's 100 MHz oscillator"; };
+    generator = 1 { desc = "The clock generator"; };
+    pin = 2 { desc = "The external clock input, if the generator fails"; };
+  };
+  default regwidth = 32;
+  default sw = rw;
+  default hw = r;
+  reg { name = "Chip version"; default sw = r; default hw = na;
+        field { desc = "Changes when the whole chip is made anew"; } major[7:4] = 1;
+        field { desc = "Changes with a repair in the metal layers"; } minor[3:0] = 0; } version @ 0x00;
+  reg { name = "Why the chip started";
+        desc = "Write 1 to clear a bit. More than one can be set.";
+        default onwrite = woclr; default hw = w; default hwset;
+        field { desc = "Power came on"; } power[0:0] = 1;
+        field { desc = "The reset pin: from the slot, or from the board controller of a card without a slot"; } slot[1:1] = 0;
+        field { desc = "The watchdog"; } watchdog[2:2] = 0;
+        field { desc = "The firmware wrote reset_chip"; } firmware[3:3] = 0;
+        field { desc = "A debugger"; } debugger[4:4] = 0;
+        field { desc = "Too hot"; } heat[5:5] = 0; } reset_cause @ 0x04;
+  reg { name = "Reset the chip"; field { sw = w; swmod; desc = "Only 0x5453 has an effect"; } key[15:0] = 0; } reset_chip @ 0x08;
+  reg { name = "Watchdog";
+        desc = "Counts down from the last write to this register, and resets the chip at 0.
+                It stops while a debugger holds core 0.";
+        field { swmod; desc = "Time until the reset. 0 turns it off"; } milliseconds[15:0] = 0; } watchdog @ 0x0c;
+  reg scratch_t { field {} value[31:0] = 0; };
+  scratch_t scratch[2] @ 0x10 += 0x4;
+  scratch->name = "Free for the firmware";
+  scratch->desc = "Keeps its value through every reset except power.";
+
+  reg { name = "Clock of the cores and search units";
+        field { encode = clock_source_e; desc = "Changes without a glitch, and only to a clock that runs"; } source[1:0] = 0;
+      } clock_select @ 0x20;
+  reg { name = "Ask for a speed from the clock generator"; field { swmod; } khz[31:0] = 0; } clock_request @ 0x24;
+  reg { name = "Clock status"; default sw = r; default hw = w;
+        field { desc = "The generator runs at the speed that was asked for"; } locked[0:0];
+        field { desc = "It cannot make that speed"; } refused[1:1];
+        field { desc = "The clock in use"; encode = clock_source_e; } source[5:4]; } clock_status @ 0x28;
+  reg { name = "Measured clock of the cores in kHz"; desc = "Counted against the board's oscillator.";
+        field { sw = r; hw = w; } khz[31:0]; } clock_measured @ 0x2c;
+  reg { name = "Slow down";
+        field { desc = "Share of cycles that the multipliers rest, in sixteenths"; } rest[3:0] = 0;
+        field { desc = "Do this by hardware while GPIO 7 asks for it or the chip is above warn"; } automatic[8:8] = 0; } slow_down @ 0x30;
+
+  reg { name = "Hottest temperature on the chip"; field { sw = r; hw = w; desc = "Signed, in sixteenths of a degree Celsius"; } value[15:0];
+        field { sw = r; hw = w; desc = "The sensor has a reading"; } valid[31:31]; } temperature @ 0x40;
+  reg { name = "Voltage of the logic"; field { sw = r; hw = w; } millivolts[15:0];
+        field { sw = r; hw = w; desc = "The sensor has a reading"; } valid[31:31]; } voltage @ 0x44;
+  reg { name = "Temperature limits in degrees Celsius";
+        field { desc = "Raises the heat event"; } warn[7:0] = 95;
+        field { desc = "Resets the chip and holds it until it has cooled below warn"; } stop[15:8] = 110; } limits @ 0x48;
+};
+
+addrmap ts_events #(longint unsigned CORES = 3) {
+  name = "Events";
+  desc = "Wakes a sleeping core. Every source sets its bit in pending when something happens. While
+          a bit is set in both pending and enable, the core's external interrupt is raised, which
+          ends a wfi even when interrupts are off. The firmware takes no interrupts: it sleeps with
+          wfi, clears pending, and looks again at what it waits for.";
+  default regwidth = 32;
+  default sw = rw;
+  default hw = r;
+  regfile {
+    name = "One core";
+    desc = "Core 0 runs the main firmware, core 1 the first search unit, and so on.";
+    reg { name = "What has happened since it was cleared";
+          desc = "Write 1 to clear a bit. If a source sets it at the same moment, it stays set.";
+          default onwrite = woclr; default hw = w; default hwset;
+          field { desc = "events of the command queue has a new bit"; } queue[0:0] = 0;
+          field { desc = "The DMA engine finished a copy or stopped"; } dma[1:1] = 0;
+          field { desc = "This unit's streamer finished a copy or stopped. Never on core 0"; } streamer[2:2] = 0;
+          field { desc = "go or start was written for this core"; } go[3:3] = 0;
+          field { desc = "A search unit wrote done. Only on core 0"; } done[4:4] = 0;
+          field { desc = "PCIe: the link or the slot's reset changed"; } pcie[5:5] = 0;
+          field { desc = "Memory: tuning or filling ended, or an error could not be corrected"; } memory[6:6] = 0;
+          field { desc = "System control: clock locked or refused, or too hot"; } system[7:7] = 0;
+          field { desc = "UART"; } uart[8:8] = 0;
+          field { desc = "GPIO"; } gpio[9:9] = 0;
+          field { desc = "I2C/I3C"; } i3c[10:10] = 0;
+          field { desc = "SPI flash"; } spi_flash[11:11] = 0; } pending @ 0x0;
+    reg { name = "Which of them wake this core"; field { desc = "Same order as pending"; } bits[11:0] = 0; } enable @ 0x4;
+  } core[CORES] @ 0x00 += 0x10;
+};
+
+addrmap ts_timer #(longint unsigned CORES = 3) {
+  name = "Timer";
+  desc = "The machine timer of the RISC-V privileged spec, at the offsets that existing software
+          expects. Counts the board's 100 MHz oscillator.";
+  default regwidth = 64;
+  default sw = rw;
+  default hw = r;
+  reg { name = "Wakes the core with a timer interrupt when time reaches it"; field {} mtimecmp[63:0] = 0xffffffffffffffff; } compare[CORES] @ 0x4000;
+  reg { name = "Ticks of 10 ns since the reset"; field { hw = rw; we; } mtime[63:0] = 0; } time @ 0xbff8;
+};

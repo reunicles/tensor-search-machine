@@ -68,6 +68,42 @@ static void dot_case(int kind, uint32_t vl, uint32_t blk, uint32_t frm) {
   check(ok, "ts.vfwbdot.vv");
 }
 
+// ts.vlfwbdot must give the same sums and flags as a load, an addition and ts.vfwbdot.vv.
+static void load_dot_case(int kind, uint32_t vl, uint32_t blk) {
+  size_t vlmax = __riscv_vsetvlmax_e16m1(), n = vlmax / 2;
+  for (size_t i = 0; i < vlmax; i++) row[i] = bits_half(random_half(kind));
+  for (size_t i = 0; i < 8 * vlmax; i++) block[i] = bits_half(random_half(kind));
+  for (size_t i = 0; i < n; i++) before[i] = (float)(int32_t)rnd() / 1e9f;
+  static uint32_t code[2][4] __attribute__((aligned(8)));
+  /* t1 = address, t2 = step. vd = v4, row in v2, eight rows from v8 */
+  code[0][0] = 0x02035107;  /* vle16.v v2, (t1) */
+  code[0][1] = 0x00730333;  /* add t1, t1, t2 */
+  code[0][2] = 0x0200200b | 4 << 7 | 2 << 15 | (8 + blk) << 20;
+  code[1][0] = 0x0000300b | 4 << 7 | 6 << 15 | 7 << 20 | 1 << 25 | blk << 27;
+  code[0][3] = code[1][1] = 0x00008067; /* ret */
+  uint64_t flags[2], address[2];
+  int64_t step = (int64_t)rnd_below(4096) - 2048;
+  for (int way = 0; way < 2; way++)
+    __asm__ volatile(
+        "fence.i\n vsetvli t0, zero, e16, m8, ta, ma\n vle16.v v8, (%3)\n"
+        "vsetvli t0, zero, e16, m1, ta, ma\n vle16.v v4, (%4)\n"
+        "vsetvli zero, %5, e16, m1, ta, ma\n csrwi fcsr, 0\n mv t1, %2\n mv t2, %8\n jalr ra, %6\n"
+        "csrr %0, fflags\n csrwi fcsr, 0\n mv %1, t1\n"
+        "vsetvli t0, zero, e16, m1, ta, ma\n vse16.v v4, (%7)\n"
+        : "=&r"(flags[way]), "=&r"(address[way])
+        : "r"(row), "r"(block), "r"(before), "r"((size_t)vl), "r"(code[way]),
+          "r"(way ? acc : want), "r"(step)
+        : "t0", "t1", "t2", "ra", "v2", "v4", "v8", "v9", "v10", "v11", "v12", "v13", "v14",
+          "v15", "vl", "vtype", "memory");
+  int ok = flags[0] == flags[1] && address[0] == address[1] && address[1] == (uint64_t)row + step;
+  for (size_t i = 0; i < n; i++) {
+    ok &= float_bits(acc[i]) == float_bits(want[i]);
+    record(float_bits(acc[i]));
+  }
+  record(flags[1]);
+  check(ok, "ts.vlfwbdot");
+}
+
 static void test_dot(void) {
   uint32_t vlmax = __riscv_vsetvlmax_e16m1(), blocks = vlmax / 16;
   if (blocks > 8) blocks = 8;
@@ -75,6 +111,7 @@ static void test_dot(void) {
     for (int kind = 0; kind < KINDS; kind++) {
       uint32_t vl = t == 0 ? 0 : t == 1 ? 1 : t == 2 ? vlmax : 1 + rnd_below(vlmax);
       dot_case(kind, vl, t % blocks, rnd_below(5));  // frm must not matter
+      load_dot_case(kind, vl, t % blocks);
     }
 }
 
@@ -189,6 +226,19 @@ static void test_reserved(void) {
   ILLEGAL(E16, 0x0081220b);  // bit 25 clear: reserved
   ILLEGAL(E16, 0x0681220b);  // element format 1: reserved
   if (__riscv_vsetvlmax_e8m1() == 32) ILLEGAL(E16, 0x0291220b);  // block 1 outside vd
+  // ts.vlfwbdot v4, (a2), a3, v8
+#define ITEM "la a2, probe_item\n" E16
+  LEGAL(ITEM, 0x02d6320b);
+  LEGAL(ITEM, 0x02c6320b);  // rs2 = rs1
+  ILLEGAL(ITEM, 0x02d0320b);  // rs1 = x0
+  ILLEGAL(ITEM, 0x02d6340b);  // vd = v8, inside the eight rows
+  ILLEGAL(ITEM, 0x42d6320b);  // element format 1: reserved
+  ILLEGAL(ITEM "csrwi vstart, 1", 0x02d6320b);
+  ILLEGAL(ITEM VECTORS_OFF, 0x02d6320b);
+  ILLEGAL("vsetivli zero, 4, e16, m2, ta, ma", 0x02d6320b);
+  if (__riscv_vsetvlmax_e8m1() == 32) ILLEGAL(ITEM, 0x0ad6320b);  // block 1 outside vd
+  check(PROBE(E16 "li a2, 0", 0x02d6320b) == 6, "ts.vlfwbdot access fault");
+  LEGAL("vsetivli zero, 0, e16, m1, ta, ma\n li a2, 0", 0x02d6320b);  // loads nothing
 }
 
 int main(void) {
