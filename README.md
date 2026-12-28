@@ -4,10 +4,10 @@
 yet.
 
 The machine finds the tensors most similar to a query among FP16 tensors of mixed
-shapes held in a 32 MB SRAM. It is a standard 64-bit RISC-V vector processor plus
-three new instructions.
+shapes. It is a standard 64-bit RISC-V vector processor plus four new instructions. The
+planned 12nm chip has two of these search units.
 
-![Block diagram: a 32 MB SRAM feeds a RISC-V core and a vector unit with eight dot-product lanes](docs/block-diagram.svg)
+![Block diagram of one search unit: a 2 MB SRAM feeds a RISC-V core and a vector unit with eight dot-product lanes](docs/block-diagram.svg)
 
 The next version is a PCIe card with two 32 GB DIMMs, where the SRAM holds the tiles being
 scored: see [The machine as a PCIe card](docs/card.md).
@@ -39,21 +39,20 @@ same width.
 
 ## Balance
 
-The machine is balanced for 8 query rows. The port delivers 64 FP16 values per
+Each search unit is balanced for 8 query rows. The port delivers 64 FP16 values per
 cycle, and 8 lanes of 64 multipliers use each value 8 times, so both are fully busy.
 
-| Query rows | SRAM port busy | Multipliers busy | Scan of a full 32 MB at 1 GHz |
+| Query rows | SRAM port busy | Multipliers busy | Items searched by one unit at 1 GHz |
 |---|---|---|---|
-| 1 | 100% | 12.5% | 0.26 ms |
-| 4 | 100% | 50% | 0.26 ms |
-| **8** | **100%** | **100%** | **0.26 ms** |
-| 16 | 50% | 100% | 0.52 ms |
-| 32 | 25% | 100% | 1.05 ms |
+| 1 | 100% | 12.5% | 128 GB/s |
+| 4 | 100% | 50% | 128 GB/s |
+| **8** | **100%** | **100%** | **128 GB/s** |
+| 16 | 50% | 100% | 64 GB/s |
+| 32 | 25% | 100% | 32 GB/s |
 
 These are peak figures from arithmetic. The [timing model](docs/card.md#timing-model) runs
-real searches and gets less: 23% to 26% of the peak, or 43% to 55% with one more
-instruction, which is proposed. The 32 MB holds about 21,800
-vectors of width 768, or 131,000 rows of width 128.
+real searches and gets 43% to 61% of them. The card's DRAM delivers 70 GB/s, which the two
+units share.
 
 ## New instructions
 
@@ -61,12 +60,13 @@ The exact definition is the machine-readable spec,
 [`sail/Xtsearch/xtsearch_insts.sail`](sail/Xtsearch/xtsearch_insts.sail). This section
 is a summary.
 
-Three instructions are new. They add no registers, so an operating system that
+Four instructions are new. They add no registers, so an operating system that
 already saves the vector state needs no change.
 
 | Instruction | What it does |
 |---|---|
 | `ts.vfwbdot.vv vd, vs2, vs1` | Multiplies one row in `vs1` with each of 8 rows in a register group, and adds the 8 FP32 sums to `vd` |
+| `ts.vlfwbdot vd, (rs1), rs2, vs2` | Load and score: the same with a row read from memory at `rs1`, which then moves on by `rs2` bytes. The fast search loop uses this one |
 | `ts.vtopk.vfx vd, fs1, rs2` | Updates the list of best items so far, held in `vd`. If the score in `fs1` makes the list, the item id in `rs2` goes in at its place, lower entries move down one, and a full list loses its worst entry |
 | `ts.ldshape rd, (rs1), rs2` | Loads an item's address into `rd` and its row count into `rd+1`. The row count is -1 if the width differs from `rs2` |
 
@@ -74,7 +74,7 @@ already saves the vector state needs no change.
   The low three bits pick which 8 elements of `vd` collect the sums, so one register can
   hold sums for several item rows.
 - **Formats:** the dot product has a 3-bit format field. FP16 is the only value
-  defined now. BF16, FP8 and int8 can be added without changing the other two
+  defined now. BF16, FP8 and int8 can be added without changing the other
   instructions.
 - **Rounding:** the products in one instruction are summed exactly and rounded once
   to FP32, then added to `vd` with a second rounding. The order of the lane's adders
@@ -84,7 +84,7 @@ already saves the vector state needs no change.
 - **Item table entry, 16 bytes:** address (64 bits), row count (32 bits), row width
   (32 bits).
 - **Why not the draft RISC-V batched dot product:** it covers BF16, FP8, FP32 and
-  integers, but not FP16. All three instructions use opcode space that RISC-V
+  integers, but not FP16. All four instructions use opcode space that RISC-V
   reserves for custom extensions.
 
 ## What the names mean
@@ -94,6 +94,7 @@ already saves the vector state needs no change.
 | Name | Parts |
 |---|---|
 | `ts.vfwbdot.vv` | **v**ector, **f**loating point, **w**idening (FP16 in, FP32 out), **b**atched (8 at once), **dot** product |
+| `ts.vlfwbdot` | The same, with an **l**oad |
 | `ts.vtopk.vfx` | **v**ector, **top k** list |
 | `ts.ldshape` | **l**oa**d** the item's **shape** |
 
@@ -158,6 +159,10 @@ never stored. Only the best match per query row and the top-k list are kept.
 4. Keep the best match per query row, and repeat for the item's other rows.
 5. Add up the best matches and insert the total with `ts.vtopk.vfx`.
 
+This is the loop in `include/tsearch_kernel.h`, written to be read. The faster loop in
+`include/tsearch_tile.h` gives the same results. It does step 3 with `ts.vlfwbdot`, for up
+to 32 item rows at a time.
+
 - **One query row:** the operands swap. Eight item rows, possibly from different
   items, are scored against the query row by one instruction.
 - **Wide rows:** 8 query rows of width 128 stay in registers. At width 768 they do
@@ -168,7 +173,7 @@ never stored. Only the best match per query row and the top-k list are kept.
 
 | Choice | Decision | What it means |
 |---|---|---|
-| Query rows to balance for | 8, which needs 512 FP16 multipliers | A 32-row query runs as four groups of 8. A full 32 MB scan then takes about 1.05 ms |
+| Query rows to balance for | 8, which needs 512 FP16 multipliers | A 32-row query runs as four groups of 8, so it takes up to four times as long |
 | Row width different from the query | Skip the item | Nothing is cut or padded to fit |
 | Largest k, the number of results a search returns | 128 | One top-k instruction keeps a list of up to 128 results. The sample program uses 32 or fewer |
 
@@ -193,7 +198,7 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 | Folder | Contents |
 |---|---|
 | `sail/` | The machine-readable spec |
-| `include/tsearch.h` | The three instructions as C functions |
+| `include/tsearch.h` | The instructions as C functions |
 | `include/tsearch_kernel.h` | The search loop, written to be read |
 | `include/tsearch_tile.h` | The same search written for speed, for the card's firmware |
 | `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
@@ -205,8 +210,8 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 
 At 1,024-bit registers, the instruction tests and all twelve searches pass, and the
 Sail and Spike simulators agree exactly. The instruction tests also pass in both at 256
-and 512 bits. The official model's own 57 test programs still pass with the extension
-added.
+and 512 bits. The official model's own 57 test programs passed with the first
+three instructions added. They have not been run again since `ts.vlfwbdot`.
 
 This is how many instructions a search runs, next to the same search written with
 standard vector instructions only:

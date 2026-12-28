@@ -11,16 +11,18 @@ fp_cycles = 4
 mispredict_cycles = 5
 
 [vector]
-units = 1               # search units, each with its own core, streamer and SRAM
+units = 2               # search units, each with its own core, streamer and SRAM
 vlen = 1024
 multipliers = 512       # in each unit, FP16: eight query rows by 64 elements
 vector_issue = 1        # vector instructions handed over per cycle
 queue = 16              # vector instructions waiting for their units
 dot_cycles = 8          # assumed: from reading the operands to the sum in its register
-fuse = 0                # 1: load a row, step the address and score it with one instruction
+row_buffer = 10         # rows on their way from SRAM to the multipliers, for ts.vlfwbdot
 
-[sram]
-bytes = 33554432
+[sram]                  # of each search unit
+bytes = 2097152
+item_bytes = 1048576    # for items on their way from DRAM. The rest holds the program, the
+                        # query, the item table and the results
 banks = 8               # one access of 128 bytes per bank and cycle, lines take turns
 sram_cycles = 8         # assumed: from address to register
 
@@ -36,7 +38,8 @@ DDR5-4800 = 70.3
 DDR5-6400 = 93.8
 
 # Addresses as the RISC-V core sees them. Proposed. Commands use card addresses, which start
-# at 0: a card address is a core address minus the base of dram.
+# at 0: a card address is a core address minus the base of dram. A block with a count has one
+# copy for each search unit, back to back. The program is in the SRAM of unit 0.
 [map]
 boot_rom     = { base = 0x0001_0000, bytes = 0x0001_0000 }
 timer        = { base = 0x0200_0000, bytes = 0x0001_0000 }
@@ -47,10 +50,10 @@ i3c          = { base = 0x1000_2000, bytes = 0x0000_1000 }
 spi_flash    = { base = 0x1000_3000, bytes = 0x0000_1000 }
 clock_reset  = { base = 0x1000_4000, bytes = 0x0000_1000 }
 card_registers = { base = 0x4000_0000, bytes = 0x0000_1000 }  # registers.rdl, also in PCIe BAR 0
-streamer     = { base = 0x4000_1000, bytes = 0x0000_1000 }
 dma          = { base = 0x4000_2000, bytes = 0x0000_1000 }
 queue        = { base = 0x4000_3000, bytes = 0x0000_1000 }  # commands, for the main firmware
+streamer     = { base = 0x4001_0000, bytes = 0x0000_1000, count = 2 }
 pcie_setup   = { base = 0x5000_0000, bytes = 0x0100_0000 }
 dram_setup   = { base = 0x5100_0000, bytes = 0x0100_0000 }
-sram         = { base = 0x8000_0000, bytes = 0x0200_0000 }
+sram         = { base = 0x8000_0000, bytes = 0x0020_0000, count = 2 }
 dram         = { base = 0x10_0000_0000, bytes = 0x10_0000_0000 }

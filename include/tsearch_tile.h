@@ -6,7 +6,7 @@
 //
 // Both loops score tiles of eight query rows by up to 32 item rows. Two things keep the
 // memory port busy:
-//   - A tile spends three instructions on each 128 bytes: load, step the address, score.
+//   - A tile spends one instruction, ts.vlfwbdot, on each 128 bytes.
 //   - The top-k list stays in memory. An item touches it only if its score reaches the
 //     k-th best so far, which soon becomes rare.
 #pragma once
@@ -16,24 +16,14 @@
 #define TS_TILE_ROWS 32
 #define TS_GROUP 8  // query rows scored together
 
-// The rows of a tile, 32 times: load an item row, step to the next row, and add its eight
-// dot products (ts.vfwbdot.vv) to v24 + reg. The rows go round eight registers from v<ROW>,
-// and the eight query rows are in the eight registers from v<QUERY>. The code is entered at
-// "2:" plus 12 bytes for every place that stays empty.
-#define TS_STEP(vreg, reg, block, ROW, QUERY)                                               \
-  "vle16.v v" #vreg ", (%[row])\n"                                                          \
-  "add %[row], %[row], %[row_bytes]\n"                                                      \
-  ".4byte 0x0200200b | ((24 + " #reg ") << 7) | ((" #ROW " + " #reg ") << 15)"              \
-  " | ((" #QUERY " + " #block ") << 20)\n"
-#define TS_ROWS_V8(block)                                                                   \
-  TS_STEP(8, 0, block, 8, 16) TS_STEP(9, 1, block, 8, 16) TS_STEP(10, 2, block, 8, 16)      \
-  TS_STEP(11, 3, block, 8, 16) TS_STEP(12, 4, block, 8, 16) TS_STEP(13, 5, block, 8, 16)    \
-  TS_STEP(14, 6, block, 8, 16) TS_STEP(15, 7, block, 8, 16)
-#define TS_ROWS_V16(block, QUERY)                                                           \
-  TS_STEP(16, 0, block, 16, QUERY) TS_STEP(17, 1, block, 16, QUERY)                         \
-  TS_STEP(18, 2, block, 16, QUERY) TS_STEP(19, 3, block, 16, QUERY)                         \
-  TS_STEP(20, 4, block, 16, QUERY) TS_STEP(21, 5, block, 16, QUERY)                         \
-  TS_STEP(22, 6, block, 16, QUERY) TS_STEP(23, 7, block, 16, QUERY)
+// The rows of a tile. Each ts.vlfwbdot loads an item row, adds its eight dot products to
+// v24 + reg, and steps to the next row. The query rows are in the eight registers from
+// v<QUERY>. The code is entered at "2:" plus 4 bytes for every place that stays empty.
+#define TS_ROWS(QUERY)                                                                      \
+  ".irp block, 0,1,2,3\n .irp reg, 0,1,2,3,4,5,6,7\n"                                       \
+  ".4byte 0x0000300b | ((24 + \\reg) << 7) | (.Lts_%[row] << 15) | (.Lts_%[row_bytes] << 20)" \
+  " | (" #QUERY " / 8 << 25) | (\\block << 27)\n"                                           \
+  ".endr\n .endr\n"
 
 // Clears the 32 x 8 sums of a tile. Rows fill its last n places, and the others get NaN,
 // which vfmax ignores. The sum for place p, query row j is in register p % 8, element
@@ -61,6 +51,7 @@ static inline vfloat32m8_t ts_tile(const ts_query *q, const _Float16 *packed,
   register vfloat32m8_t sums __asm__("v24") = ts_clear(n);
   size_t row_bytes = q->width * sizeof(_Float16), left = q->width, vl, row, entry;
   __asm__(
+      TS_REGS
       ".option push\n .option norvc\n .option norelax\n"
       "lla %[entry], 2f\n"
       "add %[entry], %[entry], %[skip]\n"
@@ -75,15 +66,14 @@ static inline vfloat32m8_t ts_tile(const ts_query *q, const _Float16 *packed,
       "vsetvli zero, %[vl], e16, m1, ta, ma\n"
       "jr %[entry]\n"
       "2:\n"
-      TS_ROWS_V8(0) TS_ROWS_V8(1) TS_ROWS_V8(2) TS_ROWS_V8(3)
+      TS_ROWS(16)
       "bnez %[left], 1b\n"
       ".option pop\n"
       : [packed] "+r"(packed), [data] "+r"(data), [left] "+r"(left), [vl] "=&r"(vl),
         [row] "=&r"(row), [entry] "=&r"(entry), "+vr"(sums)
-      : [skip] "r"((size_t)(TS_TILE_ROWS - n) * 12), [row_bytes] "r"(row_bytes),
+      : [skip] "r"((size_t)(TS_TILE_ROWS - n) * 4), [row_bytes] "r"(row_bytes),
         [slice] "r"((size_t)64), [whole] "r"((size_t)512)
-      : "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18", "v19",
-        "v20", "v21", "v22", "v23", "vl", "vtype", "memory");
+      : "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "vl", "vtype", "memory");
   return sums;
 }
 
@@ -112,17 +102,16 @@ static inline vfloat32m1_t ts_best_narrow(const ts_query *q, const _Float16 *pac
       rest ? __riscv_vle16_v_f16m8(packed + 512, 512) : first;
   for (;;) {
 #define TS_PASS(QUERY, start, length)                                                       \
-  __asm__(".option push\n .option norvc\n .option norelax\n"                                \
+  __asm__(TS_REGS ".option push\n .option norvc\n .option norelax\n"                        \
           "vsetvli zero, %[vl], e16, m1, ta, ma\n"                                          \
           "lla %[entry], 2f\n"                                                              \
           "add %[entry], %[entry], %[skip]\n"                                               \
           "jr %[entry]\n"                                                                   \
-          "2:\n" TS_ROWS_V16(0, QUERY) TS_ROWS_V16(1, QUERY) TS_ROWS_V16(2, QUERY)          \
-          TS_ROWS_V16(3, QUERY) ".option pop\n"                                             \
+          "2:\n" TS_ROWS(QUERY) ".option pop\n"                                             \
           : [row] "=&r"(row), [entry] "=&r"(entry), "+vr"(sums)                             \
-          : "0"(start), [vl] "r"(length), [skip] "r"((size_t)(TS_TILE_ROWS - n) * 12),      \
+          : "0"(start), [vl] "r"(length), [skip] "r"((size_t)(TS_TILE_ROWS - n) * 4),      \
             [row_bytes] "r"(row_bytes), "vr"(first), "vr"(second)                           \
-          : "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23", "vl", "vtype", "memory")
+          : "vl", "vtype", "memory")
     TS_PASS(0, data, vl);
     if (rest) TS_PASS(8, data + 64, rest);
 #undef TS_PASS

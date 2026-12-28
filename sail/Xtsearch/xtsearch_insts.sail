@@ -3,14 +3,15 @@
 // Xtsearch: custom instructions for tensor search. RV64 only.
 //
 //   ts.vfwbdot.vv vd, vs2, vs1     FP16 dot products of one row with eight rows
+//   ts.vlfwbdot   vd, (rs1), rs2, vs2   the same with a row from memory, then step to the next
 //   ts.vtopk.vfx  vd, fs1, rs2     insert a score and item id into a top-k list
 //   ts.ldshape    rd, (rs1), rs2   load an item table entry and check its shape
 //
-// All three use the custom-0 opcode. They add no registers or CSRs, so an
+// All of them use the custom-0 opcode. They add no registers or CSRs, so an
 // operating system that saves the vector state needs no change.
 
 // This does not depend on the vector unit being switched on in mstatus, because
-// ts.ldshape uses only integer registers. The other two also check Zve32f, which does.
+// ts.ldshape uses only integer registers. The others also check Zve32f, which does.
 function clause currentlyEnabled(Ext_Xtsearch) = hartSupports(Ext_Xtsearch) & hartSupports(Ext_Zve64x) & xlen == 64
 
 // ****************************** ts.vfwbdot.vv *********************************
@@ -73,24 +74,27 @@ private function units_to_fp32(units : int) -> (bits(32), bool) = {
   (sign @ to_bits_truncate(8, exponent) @ rounded[22 .. 0], dropped != zeros())
 }
 
-function clause execute TS_VFWBDOT(TS_FP16, vs2_field, vs1, vd) = {
-  // Registers needed to hold one block: one when VLEN >= 256.
-  let vd_emul_pow : range(0, 3) =
-    if vlen >= 256 then 0 else if vlen == 128 then 1 else if vlen == 64 then 2 else 3;
+// Registers needed to hold one block of sums: one when VLEN >= 256.
+private function ts_block_emul_pow() -> range(0, 3) =
+  if vlen >= 256 then 0 else if vlen == 128 then 1 else if vlen == 64 then 2 else 3
 
-  let vs2 : vregidx = Vregidx(vs2_field[4 .. 3] @ 0b000);
-  let first_acc : range(0, 56) = 8 * unsigned(vs2_field[2 .. 0]);
+// What both dot products require of vtype, vstart, the block and the registers.
+private function ts_dot_is_legal(rows_field : bits(5), vd : vregidx) -> bool =
+  valid_vtype()
+    & get_sew() == 16 & get_lmul_pow() == 0
+    & unsigned(vstart) == 0
+    // The block must lie inside vd.
+    & (rows_field[2 .. 0] == 0b000 | 8 * unsigned(rows_field[2 .. 0]) * 32 < vlen)
+    & valid_disjoint_reg_groups(Vregidx(rows_field[4 .. 3] @ 0b000), vd, 3, ts_block_emul_pow())
 
-  if not(valid_vtype()) then return Illegal_Instruction();
-  if get_sew() != 16 | get_lmul_pow() != 0 |
-     unsigned(vstart) != 0 |
-     // The block must lie inside vd.
-     (first_acc > 0 & first_acc * 32 >= vlen) |
-     not(valid_disjoint_reg_groups(vs1, vd, 0, vd_emul_pow)) |
-     not(valid_disjoint_reg_groups(vs2, vd, 3, vd_emul_pow))
-  then return Illegal_Instruction();
+// One row, wherever it came from. A register holds at most 4,096 elements.
+type ts_row = vector(4096, bits(16))
 
-  let row_len = unsigned(vl);
+// Adds the dot products of the first row_len elements of row with the eight rows to vd.
+private function ts_score_row(row : ts_row, row_len : range(0, 4096), rows_field : bits(5),
+                              vd : vregidx) -> unit = {
+  let vs2 : vregidx = Vregidx(rows_field[4 .. 3] @ 0b000);
+  let first_acc : range(0, 56) = 8 * unsigned(rows_field[2 .. 0]);
 
   if row_len > 0 then {
     foreach (j from 0 to 7) {
@@ -101,7 +105,7 @@ function clause execute TS_VFWBDOT(TS_FP16, vs2_field, vs1, vd) = {
       var has_neg_inf : bool = false;
 
       foreach (i from 0 to (row_len - 1)) {
-        let a : bits(16) = read_single_element(16, i, vs1);
+        let a : bits(16) = row[i];
         let b : bits(16) = read_single_element(16, i, vs2 + j);
         if f_is_SNaN(a) | f_is_SNaN(b) then has_invalid = true;
         if f_is_NaN(a) | f_is_NaN(b) then {
@@ -136,6 +140,19 @@ function clause execute TS_VFWBDOT(TS_FP16, vs2_field, vs1, vd) = {
       write_single_element(32, acc_index, vd, fp_add(0b000, acc, total));
     }
   };
+}
+
+function clause execute TS_VFWBDOT(TS_FP16, vs2_field, vs1, vd) = {
+  if not(ts_dot_is_legal(vs2_field, vd)) |
+     not(valid_disjoint_reg_groups(vs1, vd, 0, ts_block_emul_pow()))
+  then return Illegal_Instruction();
+
+  let row_len = unsigned(vl);
+  assert(row_len <= 4096);
+  var row : ts_row = vector_init(zeros());
+  if row_len > 0 then
+    foreach (i from 0 to (row_len - 1)) { row[i] = read_single_element(16, i, vs1) };
+  ts_score_row(row, row_len, vs2_field, vd);
   set_vstart(zeros());
   RETIRE_SUCCESS
 }
@@ -146,6 +163,54 @@ mapping ts_format_mnemonic : ts_format <-> string = {
 
 mapping clause assembly = TS_VFWBDOT(format, vs2_field, vs1, vd)
   <-> ts_format_mnemonic(format) ^ spc() ^ vreg_name(vd) ^ sep() ^ vreg_name(Vregidx(vs2_field)) ^ sep() ^ vreg_name(vs1)
+
+// ******************************* ts.vlfwbdot ***********************************
+//
+// Load and score. Does the same as these three, but writes no register for the row:
+//
+//   vle16.v        row, (rs1)
+//   add            rs1, rs1, rs2
+//   ts.vfwbdot.vv  vd, vs2, row
+//
+// rs2 is the distance in bytes to the row that the next one will score. Both registers are
+// read before rs1 is written. With vl = 0 nothing is loaded, but rs1 still steps. rs1 must
+// not be x0. If a load traps, no register has changed, so the instruction can run again.
+//
+// Bits 31:30 select the element format, with 0 for FP16. Bits 29:27 are the block, and bits
+// 26:25 the group of eight registers. Together they are the vs2 field of ts.vfwbdot.vv.
+
+mapping encdec_ts_load_format : ts_format <-> bits(2) = {
+  TS_FP16 <-> 0b00
+}
+
+union clause instruction = TS_VLFWBDOT : (ts_format, bits(3), bits(2), regidx, regidx, vregidx)
+
+mapping clause encdec = TS_VLFWBDOT(format, block, group, rs2, rs1, vd)
+  <-> encdec_ts_load_format(format) @ block : bits(3) @ group : bits(2) @ encdec_reg(rs2) @ encdec_reg(rs1) @ 0b011 @ encdec_vreg(vd) @ 0b0001011
+  when currentlyEnabled(Ext_Xtsearch) & currentlyEnabled(Ext_Zve32f)
+
+function clause execute TS_VLFWBDOT(TS_FP16, block, group, rs2, rs1, vd) = {
+  assert(xlen == 64);
+  if rs1 == zreg | not(ts_dot_is_legal(group @ block, vd)) then return Illegal_Instruction();
+
+  let row_len = unsigned(vl);
+  assert(row_len <= 4096);
+  var row : ts_row = vector_init(zeros());
+  if row_len > 0 then
+    foreach (i from 0 to (row_len - 1)) {
+      match vmem_read(rs1, to_bits(xlen, 2 * i), 2, Load(Vector), false, false, false) {
+        Ok(data) => row[i] = data,
+        Err(e)   => return e,
+      }
+    };
+  ts_score_row(row, row_len, group @ block, vd);
+  X(rs1) = X(rs1) + X(rs2);
+  set_vstart(zeros());
+  RETIRE_SUCCESS
+}
+
+mapping clause assembly = TS_VLFWBDOT(TS_FP16, block, group, rs2, rs1, vd)
+  <-> "ts.vlfwbdot" ^ spc() ^ vreg_name(vd) ^ sep() ^ "(" ^ reg_name(rs1) ^ ")" ^ sep() ^ reg_name(rs2) ^ sep() ^ vreg_name(Vregidx(group : bits(2) @ block : bits(3)))
 
 // ****************************** ts.vtopk.vfx **********************************
 //
