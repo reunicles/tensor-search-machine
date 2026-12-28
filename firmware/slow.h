@@ -53,8 +53,8 @@
 #define PIN_TRIGGER_IN      0x10
 #define PIN_TRIGGER_OUT     0x20
 
-// Proposed: the slow blocks run from the 100 MHz reference clock of the PCIe slot, so they
-// work before any clock generator is set up.
+// Proposed: the slow blocks run from a 100 MHz oscillator on the board. They must work before
+// any clock generator is set up, and without a server, whose slot brings the PCIe clock.
 #define SLOW_CLOCK_HZ       100000000
 #define UART_BAUD           115200
 
