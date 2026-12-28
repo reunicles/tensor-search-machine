@@ -42,6 +42,7 @@ void log_line(const char *format, ...);
 // The command that core 0 hands to core 1.
 extern ts_command search_command;
 void search_main(void);                // never returns
+void after_trap(uint64_t core);        // what a core does after an error in a program
 
 extern char image_end[];               // free SRAM starts here
 #endif

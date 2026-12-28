@@ -7,14 +7,14 @@
 #   sim/run.sh COMMAND [ARG...]    another command, for example python3 api/test_search.py
 #
 # Run sim/setup.sh once before. Settings: MEMORY (MB on each card, default 1024),
-# TIMEOUT (seconds, default 900), LOG (default work/sim/log), FIRMWARE (default
-# work/sim/firmware.elf; empty for the plain C model, which is faster), SRAM (KB, default 32768).
+# TIMEOUT (seconds, default 900), LOG (default work/sim/log), SRAM (KB, default as the chip).
+# The cards start with their boot ROM and a flash image. FIRMWARE=FILE loads that program
+# instead, and FIRMWARE= (empty) uses the plain C model, which is faster.
 set -eu
 cd "$(dirname "$0")/.."
 here=$PWD
 work=$here/work/sim
 log=${LOG:-$work/log}
-FIRMWARE=${FIRMWARE-$work/firmware.elf}
 [ $# -gt 0 ] || set -- python3 sim/test_card.py
 [ -x "$work/card" ] || { echo "run sim/setup.sh first" >&2; exit 2; }
 
@@ -22,8 +22,15 @@ run=$(mktemp -d)
 pids=
 trap 'kill $pids 2>/dev/null || true; rm -rf "$run"' EXIT
 for n in 0 1; do
-  "$work/card" --socket "$run/card$n" --memory "${MEMORY:-1024}" --sram "${SRAM:-32768}" \
-    --bus "$run/bus" ${FIRMWARE:+--firmware "$FIRMWARE"} &
+  if [ -z "${FIRMWARE+set}" ]; then
+    cp "$work/flash.bin" "$run/flash$n"
+    program="--rom $work/rom.elf --flash $run/flash$n"
+  else
+    program=${FIRMWARE:+--firmware $FIRMWARE}
+  fi
+  # shellcheck disable=SC2086
+  "$work/card" --socket "$run/card$n" --memory "${MEMORY:-1024}" ${SRAM:+--sram "$SRAM"} \
+    --bus "$run/bus" $program &
   pids="$pids $!"
 done
 for n in 0 1; do

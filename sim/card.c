@@ -5,15 +5,20 @@
 // of card/registers.rdl, and it runs the commands of card/command.h. It says nothing about
 // speed. Scores come from api/score.h, so they equal those of the real search units.
 //
-//   card --socket PATH [--firmware FILE] [--memory MB] [--window MB] [--sram KB] [--boot-ms N]
-//        [--bus FILE]
+//   card --socket PATH [--rom FILE --flash FILE | --firmware FILE] [--uart PATH] [--memory MB]
+//        [--window MB] [--sram KB] [--boot-ms N] [--pins N] [--bus FILE] [--stuck ADDRESS:BIT]
 //
 // What it does with commands and errors follows card/spec/card.sail, through rules.h.
 //
-// With --firmware, the card's own firmware runs the commands, on two simulated RISC-V cores.
-// This file is then only the hardware around them, as firmware/device.h describes it. Without
-// it, plain C in this file runs the commands, which is faster and has less to go wrong.
-// Without --socket there is no PCIe, only the firmware. That is for its test programs.
+// With --rom, the card starts as the chip will: its boot ROM runs on two simulated RISC-V cores
+// and loads the firmware from the flash image. --firmware puts a program straight into SRAM, as
+// a debugger does. In both cases this file is only the hardware around the cores, as
+// firmware/device.h describes it. The slow interfaces are in slow.c. With neither, plain C in
+// this file runs the commands, which is faster and has less to go wrong.
+//
+// Without --socket there is no PCIe, only the cores. --uart is a terminal or serial port. The
+// log goes to stderr without it. --pins sets the levels of the input pins, and --stuck makes
+// one bit of card memory or SRAM always read as 0.
 //
 // Cards started with the same --bus file can reach one another, as devices on one PCIe bus do.
 //
@@ -34,6 +39,7 @@
 #include "../firmware/device.h"
 #include "core.h"
 #include "faults.h"
+#include "slow.h"
 #include "../firmware/rules.h"
 
 enum { MAX_K = 128, MAX_REGIONS = 256, MAX_PEERS = 8, REGISTER_BYTES = 4096, COPY_SLICE = 1 << 20 };
@@ -65,12 +71,14 @@ static struct {
 
   // with --firmware
   int firmware;
-  char *sram, *flash;
+  char *sram, *rom;
   uint64_t sram_bytes;
   uint64_t fact[8];                  // what the firmware says about the card, from FACT_...
   engine dma, streamer;
   int reset_requested, function_reset, could_start, started;
-  uint64_t search_done;
+  uint64_t search_done, start;
+  uint64_t stuck;                    // address of a broken bit, or 0
+  int stuck_bit;
 
   // without: the running command
   ts_command cmd;
@@ -285,6 +293,9 @@ static char *inside(uint64_t address, uint64_t bytes) {
   if (at <= card.sram_bytes && bytes <= card.sram_bytes - at) return card.sram + at;
   return address >= TS_MAP_DRAM ? card_at(address - TS_MAP_DRAM, bytes) : NULL;
 }
+static void apply_stuck(void) {
+  if (card.stuck) *inside(card.stuck, 1) &= (char)~(1 << card.stuck_bit);
+}
 static int memory_fault(const engine *e) {
   int from_card = !(e->flags & DMA_SOURCE_IS_PCIE) && e->source >= TS_MAP_DRAM;
   int to_card = !(e->flags & DMA_TARGET_IS_PCIE) && e->target >= TS_MAP_DRAM;
@@ -316,7 +327,7 @@ static void engine_slice(engine *e) {
     return;
   }
   if (e->flags & DMA_TARGET_IS_PCIE) pcie(e->target, p, n, 1);   // PCIe does not confirm writes
-  else memmove(to, p, n);
+  else memmove(to, p, n), apply_stuck();
   e->source += n; e->target += n; e->bytes -= n;
   if (!e->bytes) e->status = ENGINE_OK;
 }
@@ -355,6 +366,7 @@ static uint64_t device_read(uint64_t address) {
     return 1;
   case QUEUE_ENTRY: return card.ring_base + rule_slot(&card.q) * sizeof(ts_command);
   case SEARCH_DONE: return card.search_done;
+  case SYSTEM_START: return card.start;
   case SYSTEM_SRAM_BYTES: return card.sram_bytes;
   case FACT_MEMORY_SIZE: return card.fact[0];
   case SIM_MEMORY_BYTES: return card.q.memory_bytes;
@@ -392,6 +404,7 @@ static void device_write(uint64_t address, uint64_t value) {
   }
   case SEARCH_GO: card.search_done = 0; core_event(1); return;
   case SEARCH_DONE: card.search_done = value; core_event(0); return;
+  case SYSTEM_START: card.start = value; core_event(1); return;
   case SYSTEM_RESET_UNITS:
     card.dma.status = card.streamer.status = ENGINE_OK;
     card.search_done = 1;
@@ -399,20 +412,30 @@ static void device_write(uint64_t address, uint64_t value) {
     core_reset(1);
     return;
   case SIM_EXIT: exit((int)value);
-  case SIM_UART: {
-    static char line[200];
-    static size_t n;
-    if (value != '\n' && n < sizeof line - 1) line[n++] = (char)value;
-    if (value == '\n') { fprintf(stderr, "firmware: %.*s\n", (int)n, line); n = 0; }
-    return;
   }
-  }
+}
+
+// Slow interfaces have 32-bit registers, all others 64.
+static int is_register(uint64_t a, int bytes) {
+  return bytes == 8 && (a - QUEUE < 0x100 || a - SIM < 0x100 || engine_at(a));
+}
+static int bus_read(uint64_t address, uint64_t *value, int bytes) {
+  if (address < TS_MAP_CARD_REGISTERS) return bytes == 4 && slow_read(address, value);
+  if (!is_register(address, bytes)) return 0;
+  *value = device_read(address);
+  return 1;
+}
+static int bus_write(uint64_t address, uint64_t value, int bytes) {
+  if (address < TS_MAP_CARD_REGISTERS) return bytes == 4 && slow_write(address, (uint32_t)value);
+  if (!is_register(address, bytes)) return 0;
+  device_write(address, value);
+  return 1;
 }
 
 static int firmware_has_work(void) {
   if (card.fault == TS_FAULT_STUCK || card.fault == TS_FAULT_DEAD) return 0;
   int can = may_start(), started = now() >= card.ready_at;
-  if ((can && !card.could_start) || (started && !card.started)) core_event(0);
+  if ((can && !card.could_start) || (started && !card.started) || slow_poll()) core_event(0);
   card.could_start = can;
   card.started = started;
   return !core_sleeps(0) || (!core_sleeps(1) && !held()) ||
@@ -439,17 +462,17 @@ static void firmware_slice(void) {
   if (card.q.busy) card.busy_ns += (now() - begin) * 1e9;
 }
 
-static void start_firmware(const char *path, uint64_t sram_kb) {
+static void start_cores(const char *program, uint64_t sram_kb) {
   card.firmware = 1;
   card.sram_bytes = sram_kb << 10;
   card.sram = calloc(1, card.sram_bytes);
-  card.flash = malloc(SIM_FLASH_BYTES);
-  if (!card.sram || !card.flash) { fprintf(stderr, "card: out of memory\n"); exit(1); }
-  memset(card.flash, 0xff, SIM_FLASH_BYTES);
+  card.rom = calloc(1, TS_MAP_BOOT_ROM_BYTES);
+  if (!card.sram || !card.rom) { fprintf(stderr, "card: out of memory\n"); exit(1); }
+  if (card.stuck && !inside(card.stuck, 1)) { fprintf(stderr, "card: no such address\n"); exit(1); }
   card.search_done = 1;
-  core_bus bus = {card.memory, card.q.memory_bytes, card.sram, card.sram_bytes, card.flash,
-                  SIM_FLASH_BYTES, device_read, device_write};
-  if (!core_start(&bus, path)) { fprintf(stderr, "card: cannot load %s\n", path); exit(1); }
+  core_bus bus = {card.memory, card.q.memory_bytes, card.sram, card.sram_bytes, card.rom, card.stuck,
+                  apply_stuck, bus_read, bus_write};
+  if (!core_start(&bus, program)) { fprintf(stderr, "card: cannot load %s\n", program); exit(1); }
 }
 
 // ---- registers ----
@@ -601,8 +624,9 @@ static void check(int ok, const char *what) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = NULL, *bus = NULL, *firmware = NULL;
-  uint64_t memory_mb = 1024, window_mb = 0, sram_kb = 32768;
+  const char *path = NULL, *bus = NULL, *program = NULL, *flash = NULL, *uart = NULL;
+  uint64_t memory_mb = 1024, window_mb = 0, sram_kb = TS_MAP_SRAM_BYTES >> 10;
+  uint32_t pins = 0;
   double boot_ms = 200;
   for (int i = 1; i + 1 < argc; i += 2) {
     if (!strcmp(argv[i], "--socket")) path = argv[i + 1];
@@ -610,13 +634,21 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--window")) window_mb = strtoull(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "--boot-ms")) boot_ms = atof(argv[i + 1]);
     else if (!strcmp(argv[i], "--bus")) bus = argv[i + 1];
-    else if (!strcmp(argv[i], "--firmware")) firmware = argv[i + 1];
+    else if (!strcmp(argv[i], "--firmware") || !strcmp(argv[i], "--rom")) program = argv[i + 1];
+    else if (!strcmp(argv[i], "--flash")) flash = argv[i + 1];
+    else if (!strcmp(argv[i], "--uart")) uart = argv[i + 1];
+    else if (!strcmp(argv[i], "--pins")) pins = (uint32_t)strtoul(argv[i + 1], NULL, 0);
+    else if (!strcmp(argv[i], "--stuck")) {
+      char *end;
+      card.stuck = strtoull(argv[i + 1], &end, 0);
+      card.stuck_bit = *end ? atoi(end + 1) & 7 : 0;
+    }
     else if (!strcmp(argv[i], "--sram")) sram_kb = strtoull(argv[i + 1], NULL, 0);
-    else path = firmware = NULL, argc = 0;
+    else path = program = NULL, argc = 0;
   }
-  if (!path && !firmware) {
-    fprintf(stderr, "usage: %s --socket PATH [--firmware FILE] [--memory MB] [--window MB] "
-                    "[--sram KB] [--boot-ms N] [--bus FILE]\n", argv[0]);
+  if (!path && !program) {
+    fprintf(stderr, "usage: %s --socket PATH, --rom FILE or --firmware FILE, and options. "
+                    "They are at the top of sim/card.c\n", argv[0]);
     return 2;
   }
   card.q.max_k = MAX_K;
@@ -629,8 +661,10 @@ int main(int argc, char **argv) {
   check(card.memory != MAP_FAILED, "card memory");
 
   card.ready_at = now() + boot_ms / 1000;
-  if (firmware) start_firmware(firmware, sram_kb);
-  while (!path) firmware_slice();
+  slow_open(uart, flash, pins);
+  if (program) start_cores(program, sram_kb);
+  while (!path)
+    if (firmware_has_work()) firmware_slice(); else usleep(500);
 
   if (bus) {
     int f = open(bus, O_RDWR | O_CREAT, 0600);

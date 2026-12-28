@@ -5,7 +5,9 @@
 // card/spec/card.sail. Searches run on core 1, see search.c.
 #include "base.h"
 #include "../card/registers.h"
+#include "image.h"
 #include "rules.h"
+#include "slow.h"
 #include "support.h"
 
 enum { VERSION = 1, MAX_K = 128, ABANDONED = -1 };
@@ -13,17 +15,20 @@ enum { VERSION = 1, MAX_K = 128, ABANDONED = -1 };
 static queue card;                     // only the sizes, for the checks in rules.h
 ts_command search_command;
 
-static void start_up(void) {
+static void start_up(uint64_t from) {
   uint32_t khz;
   uint64_t window, memory;
-  log_line("tensor search firmware %u, interface %u.%u", (uint64_t)VERSION,
-           (uint64_t)TS_ID_MAJOR_VALUE, (uint64_t)TS_ID_MINOR_VALUE);
+  slow_start();
+  log_line("tensor search firmware %u, interface %u.%u%s", (uint64_t)VERSION,
+           (uint64_t)TS_ID_MAJOR_VALUE, (uint64_t)TS_ID_MINOR_VALUE,
+           from == FROM_BACKUP ? ", from the backup copy" : from == FROM_DEBUGGER ? ", from a debugger" : "");
   // PCIe comes before memory, because the server does not wait.
   const char *failed = !support_start_clocks(&khz) ? "clocks" :
                        !support_start_pcie(&window) ? "PCIe" :
                        !support_start_memory(&memory) ? "memory" : 0;
   if (failed) {
     log_line("start-up failed: %s", failed);
+    pins_write(PIN_FAULT, PIN_FAULT);
     for (;;) wait_for_event();         // never ready, so the driver reports it
   }
   card = (queue){.ready = 1, .max_k = MAX_K, .memory_bytes = memory};
@@ -39,6 +44,7 @@ static void start_up(void) {
   device_write(FACT_PLATFORM, support_platform);
   device_write(FACT_CARD_WINDOW, window);
   device_write(FACT_READY, 1);
+  pins_write(PIN_ALIVE | PIN_FAULT, PIN_ALIVE);
   log_line("ready: %u MB, search units at %u MHz", memory >> 20, (uint64_t)khz / 1000);
 }
 
@@ -87,9 +93,9 @@ static int run(ts_command *c) {
   }
 }
 
-int main(void) {
+int main(uint64_t from) {
   static ts_command command;
-  start_up();
+  start_up(from);
   for (;;) {
     if (device_read(QUEUE_EVENTS) & QUEUE_FUNCTION_RESET) {
       support_reset_units();

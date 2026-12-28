@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Runs the firmware on Spike, the RISC-V simulator, as a library. The search instructions
+// Runs the card's programs on Spike, the RISC-V simulator, as a library. The search instructions
 // come from spike/tsearch_ext.cc.
 #include "config.h"
 #include "cfg.h"
@@ -33,26 +33,36 @@ struct machine : simif_t {
   uint64_t entry = 0;
   bool event[CORES] = {};
 
-  char *addr_to_mem(reg_t a) override {
+  char *memory_at(reg_t a) {
     if (a - TS_MAP_DRAM < bus.memory_bytes) return bus.memory + (a - TS_MAP_DRAM);
     if (a - TS_MAP_SRAM < bus.sram_bytes) return bus.sram + (a - TS_MAP_SRAM);
+    if (in_rom(a)) return bus.rom + (a - TS_MAP_BOOT_ROM);
     return nullptr;
   }
-  static bool is_register(reg_t a, size_t n) { return a < TS_MAP_SRAM && n == 8 && a % 8 == 0; }
-  bool mmio_load(reg_t a, size_t n, uint8_t *bytes) override {
-    if (a - SIM_FLASH < bus.flash_bytes) { memcpy(bytes, bus.flash + (a - SIM_FLASH), n); return true; }
-    if (!is_register(a, n)) return false;
-    uint64_t value = bus.device_read(a);
-    memcpy(bytes, &value, 8);
+  static bool in_rom(reg_t a) { return a - TS_MAP_BOOT_ROM < TS_MAP_BOOT_ROM_BYTES; }
+  // Spike reads and writes the pages of memory that it gets here by itself.
+  char *addr_to_mem(reg_t a) override {
+    if (in_rom(a)) return nullptr;       // so that access() can refuse writes
+    if (bus.slow_memory && a / PGSIZE == bus.slow_memory / PGSIZE) return nullptr;
+    return memory_at(a);
+  }
+  bool access(reg_t a, size_t n, uint8_t *bytes, bool write) {
+    if (write && in_rom(a)) return false;
+    if (char *p = memory_at(a)) {
+      if (write) memcpy(p, bytes, n); else memcpy(bytes, p, n);
+      if (write) bus.memory_written();
+      return true;
+    }
+    if (a >= TS_MAP_SRAM || (n != 4 && n != 8) || a % n) return false;
+    uint64_t value = 0;
+    if (write) { memcpy(&value, bytes, n); return bus.device_write(a, value, (int)n); }
+    if (!bus.device_read(a, &value, (int)n)) return false;
+    memcpy(bytes, &value, n);
     return true;
   }
+  bool mmio_load(reg_t a, size_t n, uint8_t *bytes) override { return access(a, n, bytes, false); }
   bool mmio_store(reg_t a, size_t n, const uint8_t *bytes) override {
-    if (a - SIM_FLASH < bus.flash_bytes) { memcpy(bus.flash + (a - SIM_FLASH), bytes, n); return true; }
-    if (!is_register(a, n)) return false;
-    uint64_t value;
-    memcpy(&value, bytes, 8);
-    bus.device_write(a, value);
-    return true;
+    return access(a, n, const_cast<uint8_t *>(bytes), true);
   }
   void proc_reset(unsigned) override {}
   const cfg_t &get_cfg() const override { return cfg; }
@@ -71,11 +81,13 @@ struct machine : simif_t {
       if (h.e_phoff + (i + 1) * sizeof p > d.size()) return false;
       memcpy(&p, d.data() + h.e_phoff + i * sizeof p, sizeof p);
       if (p.p_type != PT_LOAD) continue;
-      uint64_t at = p.p_paddr - TS_MAP_SRAM;
-      if (at > bus.sram_bytes || p.p_memsz > bus.sram_bytes - at || p.p_filesz > p.p_memsz ||
-          p.p_offset > d.size() || p.p_filesz > d.size() - p.p_offset) return false;
-      memcpy(bus.sram + at, d.data() + p.p_offset, p.p_filesz);
-      memset(bus.sram + at + p.p_filesz, 0, p.p_memsz - p.p_filesz);
+      if (!p.p_memsz) continue;
+      char *to = memory_at(p.p_paddr);
+      if (!to || memory_at(p.p_paddr + p.p_memsz - 1) != to + p.p_memsz - 1 ||
+          p.p_filesz > p.p_memsz || p.p_offset > d.size() || p.p_filesz > d.size() - p.p_offset)
+        return false;
+      memcpy(to, d.data() + p.p_offset, p.p_filesz);
+      memset(to + p.p_filesz, 0, p.p_memsz - p.p_filesz);
     }
     entry = h.e_entry;
     return true;
@@ -86,10 +98,10 @@ machine *m;
 
 }  // namespace
 
-extern "C" int core_start(const core_bus *bus, const char *firmware) {
+extern "C" int core_start(const core_bus *bus, const char *program) {
   m = new machine;
   m->bus = *bus;
-  if (!m->load(firmware)) return 0;
+  if (!m->load(program)) return 0;
   m->cfg.isa = ISA;
   m->cfg.priv = "M";
   m->cfg.hartids = {0, 1};

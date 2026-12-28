@@ -12,7 +12,7 @@ lib/tensor_search.c        host library
    |  driver/ts_ioctl.h
 driver/tensor_search.c     Linux driver
    |  PCIe: card/registers.rdl, card/commands.rdl
-sim/card.c                 simulated card: registers, DMA engine, memory
+sim/card.c, sim/slow.c     simulated card: registers, DMA engine, memory, UART, flash, pins
    |  firmware/device.h
 firmware/                  the card's own program, on two simulated RISC-V cores (Spike)
 ```
@@ -32,6 +32,8 @@ sim/run.sh sh                            # or any other command inside the virtu
 MEMORY=65536 sim/run.sh                  # the same with 64 GB on each card
 SRAM=512 sim/run.sh                      # with 512 KB of SRAM instead of 32 MB, so many more tiles
 FIRMWARE= sim/run.sh                     # without the firmware
+sim/test_boot.py                         # boot ROM and lab monitor, no virtual machine
+FIRMWARE=FILE sim/run.sh                 # with another program instead of the boot ROM and flash
 sim/build.sh                             # after a change to the card, firmware, library or driver
 sim/test_rules.sh                        # compares the rules in firmware/rules.h with the spec
 ```
@@ -46,6 +48,7 @@ sim/test_rules.sh                        # compares the rules in firmware/rules.
 | Two devices | One card writes straight into the other. One card's driver unloads while the other uses its memory |
 | A lost GPU | It stops answering, or reads as all ones. The search reports an error instead of losing results |
 | A broken card | Memory error, a command that never ends, a card that a reset does not help, a card that is gone |
+| Start-up | Damaged, missing and lying firmware in the flash, start-up pins, stuck memory bits |
 | Programs | Killed in the middle, wrong addresses, many threads, driver reloaded while files are open |
 
 The virtual machine's Linux also checks the driver: lock order, sleeping in the wrong place,

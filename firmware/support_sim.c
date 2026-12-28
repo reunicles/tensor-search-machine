@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Support layer of the simulated card.
 #include "base.h"
+#include "slow.h"
 #include "support.h"
 
 const uint32_t support_platform = 1;
@@ -27,15 +28,7 @@ int support_read_sensors(int *celsius, int *millivolts) {
   *millivolts = 800;
   return 1;
 }
-int support_flash_read(uint32_t at, void *to, uint32_t n) {
-  if (at > SIM_FLASH_BYTES || n > SIM_FLASH_BYTES - at) return 0;
-  copy_bytes(to, (const void *)(SIM_FLASH + at), n);
-  return 1;
-}
-int support_flash_write(uint32_t at, const void *from, uint32_t n) {
-  if (at > SIM_FLASH_BYTES || n > SIM_FLASH_BYTES - at) return 0;
-  copy_bytes((void *)(SIM_FLASH + at), from, n);
-  return 1;
-}
-void support_log(char c) { device_write(SIM_UART, (uint8_t)c); }
+int support_flash_read(uint32_t at, void *to, uint32_t n) { return flash_read(at, to, n); }
+int support_flash_write(uint32_t at, const void *from, uint32_t n) { return flash_write(at, from, n); }
 void support_reset_units(void) { device_write(SYSTEM_RESET_UNITS, 1); }
+void support_log(char c) { uart_put(c); }

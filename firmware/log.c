@@ -28,3 +28,5 @@ void log_line(const char *format, ...) {
 void report_trap(uint64_t core, uint64_t cause, uint64_t at, uint64_t value) {
   log_line("core %u stopped: trap %u at %x, value %x", core, cause, at, value);
 }
+
+__attribute__((weak)) void after_trap(uint64_t core) { (void)core; }

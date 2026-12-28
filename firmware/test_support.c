@@ -3,6 +3,8 @@
 // Checks the seven calls of support.h on a card, without the rest of the firmware. A new card
 // passes this first. It prints one line for each call and leaves its result in the last line.
 #include "base.h"
+#include "image.h"
+#include "slow.h"
 #include "support.h"
 
 ts_command search_command;
@@ -22,13 +24,13 @@ void search_main(void) {
 
 static void flash(void) {
   static uint8_t before[256], text[256], back[256];
-  uint32_t at = SIM_FLASH_BYTES - sizeof before;
+  uint32_t at = FLASH_SCRATCH;
   int ok = support_flash_read(at, before, sizeof before);
   for (uint32_t i = 0; i < sizeof text; i++) text[i] = (uint8_t)(before[i] ^ (i + 1));
   ok = ok && support_flash_write(at, text, sizeof text) && support_flash_read(at, back, sizeof back);
   for (uint32_t i = 0; i < sizeof text; i++) ok = ok && back[i] == text[i];
   ok = ok && support_flash_write(at, before, sizeof before);
-  ok = ok && !support_flash_read(SIM_FLASH_BYTES - 1, back, 2);
+  ok = ok && !support_flash_read(FLASH_BYTES - 1, back, 2);
   result("6 flash", ok);
 }
 
@@ -46,6 +48,7 @@ int main(void) {
   uint32_t khz = 0;
   uint64_t window = 0, bytes = 0, errors = 1;
   int celsius = 0, millivolts = 0;
+  slow_start();
   result("1 clocks", support_start_clocks(&khz) && khz >= 50000);
   result("2 PCIe", support_start_pcie(&window) && window >= 1 << 20);
   result("3 memory", support_start_memory(&bytes) && bytes >= 1 << 20 && memory_works(bytes));

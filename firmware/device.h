@@ -41,6 +41,8 @@
 
 #define SYSTEM_SRAM_BYTES   (QUEUE + 0xc0)
 #define SYSTEM_RESET_UNITS  (QUEUE + 0xc8)  // write: stops both engines and restarts core 1
+#define SYSTEM_START        (QUEUE + 0xd0)  // where the boot ROM sends core 1. 0 after a reset
+#define SYSTEM_START_ADDRESS 0x400030d0     // the same, as assembly wants it
 
 // Copy engines. Set source, target and bytes, then write GO. A copy is over when all its
 // writes are confirmed. Addresses are the ones the cores use, or PCIe addresses.
@@ -64,8 +66,5 @@
 #define SIM_WINDOW_BYTES    (SIM + 0x08)
 #define SIM_STARTED         (SIM + 0x10)  // 1 once the pretended start-up time is over
 #define SIM_MEMORY_ERRORS   (SIM + 0x18)
-#define SIM_UART            (SIM + 0x20)  // write: one character
-#define SIM_EXIT            (SIM + 0x28)  // ends a test program
-#define SIM_FLASH           (SIM + 0x10000)
-#define SIM_FLASH_BYTES     0x10000
+#define SIM_EXIT            (SIM + 0x20)  // ends a test program
 #endif
