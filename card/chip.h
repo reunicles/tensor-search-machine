@@ -9,12 +9,14 @@
 #define TS_CHIP_SEARCH_UNITS         2
 #define TS_CHIP_MULTIPLIERS          512  // in each unit
 
+#define TS_MAP_DEBUG                 0x0000000000ull
+#define TS_MAP_DEBUG_BYTES           0x0000001000ull
 #define TS_MAP_BOOT_ROM              0x0000010000ull
 #define TS_MAP_BOOT_ROM_BYTES        0x0000010000ull
 #define TS_MAP_TIMER                 0x0002000000ull
 #define TS_MAP_TIMER_BYTES           0x0000010000ull
-#define TS_MAP_INTERRUPTS            0x000c000000ull
-#define TS_MAP_INTERRUPTS_BYTES      0x0004000000ull
+#define TS_MAP_EVENTS                0x000c000000ull
+#define TS_MAP_EVENTS_BYTES          0x0000001000ull
 #define TS_MAP_UART                  0x0010000000ull
 #define TS_MAP_UART_BYTES            0x0000001000ull
 #define TS_MAP_GPIO                  0x0010001000ull
@@ -23,14 +25,20 @@
 #define TS_MAP_I3C_BYTES             0x0000001000ull
 #define TS_MAP_SPI_FLASH             0x0010003000ull
 #define TS_MAP_SPI_FLASH_BYTES       0x0000001000ull
-#define TS_MAP_CLOCK_RESET           0x0010004000ull
-#define TS_MAP_CLOCK_RESET_BYTES     0x0000001000ull
+#define TS_MAP_SYSTEM                0x0010004000ull
+#define TS_MAP_SYSTEM_BYTES          0x0000001000ull
+#define TS_MAP_CLOCK_SETUP           0x0010006000ull
+#define TS_MAP_CLOCK_SETUP_BYTES     0x0000001000ull
 #define TS_MAP_CARD_REGISTERS        0x0040000000ull
 #define TS_MAP_CARD_REGISTERS_BYTES  0x0000001000ull
 #define TS_MAP_DMA                   0x0040002000ull
 #define TS_MAP_DMA_BYTES             0x0000001000ull
 #define TS_MAP_QUEUE                 0x0040003000ull
 #define TS_MAP_QUEUE_BYTES           0x0000001000ull
+#define TS_MAP_PCIE                  0x0040004000ull
+#define TS_MAP_PCIE_BYTES            0x0000001000ull
+#define TS_MAP_MEMORY                0x0040005000ull
+#define TS_MAP_MEMORY_BYTES          0x0000001000ull
 #define TS_MAP_STREAMER              0x0040010000ull
 #define TS_MAP_STREAMER_BYTES        0x0000001000ull
 #define TS_MAP_PCIE_SETUP            0x0050000000ull
@@ -41,5 +49,13 @@
 #define TS_MAP_SRAM_BYTES            0x0000200000ull
 #define TS_MAP_DRAM                  0x1000000000ull
 #define TS_MAP_DRAM_BYTES            0x1000000000ull
+
+#define TS_PCIE_VENDOR               0x1234
+#define TS_PCIE_DEVICE               0x5453
+#define TS_PCIE_CLASS_CODE           0x120000
+#define TS_PCIE_REGISTERS_BAR        0x0
+#define TS_PCIE_WINDOW_BAR           0x2
+#define TS_ENGINES_ROOM              0x2
+#define TS_CORES_RESET_ADDRESS       0x10000
 
 #endif

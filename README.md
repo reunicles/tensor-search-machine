@@ -10,7 +10,8 @@ planned 12nm chip has two of these search units.
 ![Block diagram of one search unit: a 2 MB SRAM feeds a RISC-V core and a vector unit with eight dot-product lanes](docs/block-diagram.svg)
 
 The next version is a PCIe card with two 32 GB DIMMs, where the SRAM holds the tiles being
-scored: see [The machine as a PCIe card](docs/card.md).
+scored: see [The machine as a PCIe card](docs/card.md). [The chip's functional spec](docs/chip.md)
+and [its register manual](docs/registers.md) cover every block and register.
 
 ## Scoring and shapes
 

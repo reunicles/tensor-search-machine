@@ -28,21 +28,23 @@ The design should be small enough for one person to understand. Five rules follo
 | [`card/registers.rdl`](../card/registers.rdl), [`card/commands.rdl`](../card/commands.rdl) | The layout of the registers and of the 64-byte commands, in SystemRDL | PeakRDL builds the SystemVerilog register block, and the generated headers compile |
 | [`card/chip.toml`](../card/chip.toml) | The sizes and the memory map of the chip | `card/spec/generate.py` finds overlaps. The timing model reads the sizes |
 | [`card/spec/card.sail`](../card/spec/card.sail) | What the card does: start-up, command checks, the queue and errors, in Sail | [`card/spec/check.sh`](../card/spec/check.sh), below |
+| [`card/chip.rdl`](../card/chip.rdl), [`card/spec/chip.sail`](../card/spec/chip.sail) | The registers inside the chip, and what they do. See [the chip's functional spec](chip.md) | The same script |
 
-These are sources. `card/command.h`, `card/registers.h`, `card/chip.h` and
-`card/spec/layout.sail` are generated from them by `card/spec/generate.py`, so C code and the Sail spec cannot disagree
+These are sources. `card/spec/generate.py` makes the C headers, two Sail files and
+[the register manual](registers.md) from them, so C code and the Sail spec cannot disagree
 about a layout.
 
-`check.sh` takes a few seconds and does four things:
+`check.sh` takes about 15 seconds and does five things:
 
 1. It fails if a generated file is out of date.
-2. It **proves** the rules in `card/spec/properties.sail` for every possible state and
+2. It **proves** the rules in `card/spec/properties.sail` and `chip_properties.sail` for every possible state and
    command, with the z3 solver. One example: a copy never leaves the card's memory. Another:
    after an error nothing runs until the driver clears it.
 3. It turns the spec into C and walks a card through start-up, commands, an error and a
    reset. The simulated card can be compared with this C code.
 4. It turns the rules into SystemVerilog, which can sit beside the RTL in simulation and
    check each step.
+5. It turns all our registers into SystemVerilog, and a Verilog tool reads the result.
 
 Speed is not in the spec. The timing model below predicts it.
 
