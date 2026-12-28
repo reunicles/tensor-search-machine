@@ -1,0 +1,11 @@
+read_verilog -sv lane.sv
+hierarchy -top lane
+proc; flatten; opt; alumacc; share; opt
+synth -top lane -run fine:check
+dfflibmap -liberty cells.lib
+opt
+abc -liberty cells.lib -D 900 -script +strash;ifraig;scorr;dc2;strash;dch,-f;map,-B,0.9,-D,900;topo;buffer,-c;upsize,-D,900;dnsize,-D,900;stime,-p
+hilomap -hicell TIEHIx1_ASAP7_75t_R H -locell TIELOx1_ASAP7_75t_R L
+setundef -zero; splitnets; opt_clean -purge
+stat -liberty cells.lib
+write_verilog -noattr -noexpr -nohex -nodec netlist.v

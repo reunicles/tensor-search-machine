@@ -70,7 +70,7 @@ addrmap ts_card {
   reg { name = "Clock of the search units in kHz, to turn cycle counts into time";
         field {} khz[31:0]; } clock @ 0x60;
   reg { name = "Kind of card, for logs only";
-        desc = "1 simulator, 2 AWS F2, 3 Alveo V80, 4 our FPGA card, 5 small chip, 6 full chip.
+        desc = "1 simulator, 2 AWS F2, 3 Alveo V80, 4 our FPGA card, 6 our chip.
                 Software must not change what it does because of this value.";
         field {} platform[7:0]; } platform @ 0x68;
   reg { name = "Size of the PCIe window onto card memory, in bytes";
