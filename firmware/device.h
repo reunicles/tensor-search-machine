@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // The card as its own firmware sees it. Proposed: the chip's RTL has to match this file. Where
-// each block sits is in card/chip.toml, except for the blocks that it does not have yet.
+// each block sits is in card/chip.toml.
 //
 // Two RISC-V cores run the same image. Core 0 runs main.c: start-up and the command queue.
 // Core 1 is the search unit, with the vector unit, and runs search.c. Resetting the search
@@ -13,9 +13,9 @@
 #define TS_DEVICE_H
 #include "../card/chip.h"
 
-// Command queue, not in chip.toml yet. The hardware keeps head, tail, busy and error, and
+// Command queue. The hardware keeps head, tail, busy and error, and
 // follows card/spec/card.sail.
-#define QUEUE               0x40003000ull
+#define QUEUE               TS_MAP_QUEUE
 #define QUEUE_EVENTS        (QUEUE + 0x00)  // read: bits below. Write QUEUE_FUNCTION_RESET to confirm it
 #define QUEUE_CAN_START     1
 #define QUEUE_RESET_UNITS   2      // the driver wrote reset_units while a command ran
