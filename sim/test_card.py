@@ -95,7 +95,7 @@ def gpu_memory(size):
     os.ftruncate(fd, size)
     fcntl.fcntl(fd, 1033, 2)                                   # F_ADD_SEALS, F_SEAL_SHRINK
     with open("/dev/udmabuf", "r+b", buffering=0) as u:
-        dmabuf = fcntl.ioctl(u, 0x40187542, struct.pack("IIQQ", fd, 0, 0, size))
+        dmabuf = fcntl.ioctl(u, 0x40187542, bytearray(struct.pack("IIQQ", fd, 0, 0, size)))   # UDMABUF_CREATE
     return Buffer(DMABUF, dmabuf, 0, size), np.frombuffer(mmap.mmap(fd, size), np.uint8)
 
 rng = np.random.default_rng(7)
@@ -150,7 +150,7 @@ def test_large_index_in_many_parts():
         source = host(rows)
         if n == 200: source = d.upload(rows)
         if n == 9000:
-            source, seen = gpu_memory(rows.nbytes); seen[:rows.nbytes] = rows.view(np.uint8).ravel()
+            source, seen = gpu_memory(rows.nbytes); seen[:rows.nbytes] = np.frombuffer(rows.tobytes(), np.uint8)
         ok(d.add(x, source, counts, ids)); ok(ref.add(rx, host(rows), counts, ids))
         keep.append((rows, counts, ids)); total += n
     count = C.c_uint64(); ok(d.ts.tsIndexCount(x, C.byref(count))); assert count.value == total
@@ -236,6 +236,7 @@ def lost_gpu(kind):
     size = w.ids.nbytes + w.scores.nbytes; peer = b.export(b.alloc(size)); at = w.ids.nbytes
     ok(w.start(peer.part(0, at), peer.part(at, size - at))); ok(a.wait())
     other = a.new_stream()
+    card.set(card.DELAY_US, 1000)                          # so that all of it is under way first
     card.set(card.KIND, kind); card.lose(Card(1).window, b.info().memory_bytes)
     ok(w.start(peer.part(0, at), peer.part(at, size - at)))
     assert a.wait() == DEVICE
@@ -308,6 +309,7 @@ def test_driver_unloads_during_work():
     time.sleep(0.1); card.unbind(); t.join()
     assert result == [DEVICE]
     assert d.copy(target, host(a)) == DEVICE
+    card.repair()
     card.bind()                                            # while the old file is still open
     assert d.copy(target, host(a)) == DEVICE
     d.close()
@@ -317,7 +319,7 @@ def test_program_killed_during_work():
     """The driver ends its work and gives the memory back."""
     card = Card(0); child = os.fork()
     if not child:
-        d = Device(); target = d.alloc(d.info().memory_bytes // 2); a = noise(4 << 20)
+        d = Device(); target = d.alloc(d.info().memory_bytes // 2); a = noise(1 << 20)
         while True:
             d.copy(target, host(a)); d.copy(host(a), target)
     time.sleep(1.5); os.kill(child, signal.SIGKILL); os.waitpid(child, 0)
@@ -347,6 +349,9 @@ for name, f in tests:
     try: f(); print(f"ok      {name} ({time.time() - begin:.1f} s)", flush=True)
     except Exception:
         import traceback
-        failed += 1; print(f"FAILED  {name}", flush=True); traceback.print_exc()
+        failed += 1
+        for n in (0, 1):
+            if os.path.exists(f"/dev/tensor_search{n}"): Card(n).repair()
+        print(f"FAILED  {name}", flush=True); traceback.print_exc()
 print(f"{failed} failed" if failed else "all passed")
 sys.exit(failed != 0)

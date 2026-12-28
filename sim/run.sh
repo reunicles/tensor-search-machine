@@ -7,11 +7,12 @@
 #   sim/run.sh COMMAND [ARG...]    another command, for example python3 api/test_search.py
 #
 # Run sim/setup.sh once before. Settings: MEMORY (MB on each card, default 1024),
-# TIMEOUT (seconds, default 900).
+# TIMEOUT (seconds, default 900), LOG (default work/sim/log).
 set -eu
 cd "$(dirname "$0")/.."
 here=$PWD
 work=$here/work/sim
+log=${LOG:-$work/log}
 [ $# -gt 0 ] || set -- python3 sim/test_card.py
 [ -x "$work/card" ] || { echo "run sim/setup.sh first" >&2; exit 2; }
 
@@ -19,7 +20,8 @@ run=$(mktemp -d)
 pids=
 trap 'kill $pids 2>/dev/null || true; rm -rf "$run"' EXIT
 for n in 0 1; do
-  "$work/card" --socket "$run/card$n" --memory "${MEMORY:-1024}" &
+  "$work/card" --socket "$run/card$n" --memory "${MEMORY:-1024}" \
+    --bus "$run/bus" &
   pids="$pids $!"
 done
 for n in 0 1; do
@@ -45,5 +47,5 @@ timeout "${TIMEOUT:-900}" "$work/qemu/build/qemu-system-x86_64" \
   -device xio3130-downstream,id=down0,bus=up,chassis=2,slot=0 \
   -device xio3130-downstream,id=down1,bus=up,chassis=3,slot=1 \
   -device "$(link down0 "$run/card0")" -device "$(link down1 "$run/card1")" \
-  < /dev/null | tee "$work/log" || status=$?
-grep -q '^guest: passed' "$work/log"
+  < /dev/null | tee "$log" || status=$?
+grep -q '^guest: passed' "$log"

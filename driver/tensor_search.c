@@ -340,6 +340,16 @@ static irqreturn_t ts_interrupt_thread(int irq, void *data)
 
 /* ---- memory outside the card ---- */
 
+/*
+ * A program may use the same memory in many copies at once, and look at it meanwhile. So
+ * each mapping has to be of the memory itself, not of a copy, as for RDMA.
+ */
+#ifdef DMA_ATTR_REQUIRE_COHERENT	/* Linux 7.0 */
+#define TS_DMA_ATTRS DMA_ATTR_REQUIRE_COHERENT
+#else
+#define TS_DMA_ATTRS 0
+#endif
+
 static int ts_map_host(struct ts_device *ts, struct ts_map *map, u64 address, u64 bytes)
 {
 	unsigned int flags = FOLL_LONGTERM | (map->dir == DMA_FROM_DEVICE ? FOLL_WRITE : 0);
@@ -362,7 +372,7 @@ static int ts_map_host(struct ts_device *ts, struct ts_map *map, u64 address, u6
 					bytes, GFP_KERNEL);
 	if (ret)
 		return ret;
-	ret = dma_map_sgtable(&ts->pdev->dev, &map->own, map->dir, 0);
+	ret = dma_map_sgtable(&ts->pdev->dev, &map->own, map->dir, TS_DMA_ATTRS);
 	if (ret) {
 		sg_free_table(&map->own);
 		return ret;
@@ -462,7 +472,7 @@ static void ts_unmap(struct ts_device *ts, struct ts_map *map)
 		dma_buf_put(buf);
 	} else if (map->pages) {
 		if (map->sgt) {
-			dma_unmap_sgtable(&ts->pdev->dev, map->sgt, map->dir, 0);
+			dma_unmap_sgtable(&ts->pdev->dev, map->sgt, map->dir, TS_DMA_ATTRS);
 			sg_free_table(map->sgt);
 		}
 		unpin_user_pages_dirty_lock(map->pages, map->page_count,

@@ -5,12 +5,17 @@
 // of card/registers.rdl, and it runs the commands of card/command.h. It says nothing about
 // speed. Scores come from api/score.h, so they equal those of the real search units.
 //
-//   card --socket PATH [--memory MB] [--window MB] [--boot-ms N]
+//   card --socket PATH [--memory MB] [--window MB] [--boot-ms N] [--bus FILE]
+//
+// What it does with commands and errors follows card/spec/card.sail, through rules.h. Cards
+// started with the same --bus file can reach one another, as devices on one PCIe bus do.
 //
 // One loop does everything: it answers QEMU, then runs one slice (about a millisecond) of
 // the current command. Registers therefore still answer during a long search.
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,32 +24,36 @@
 #include <unistd.h>
 #include <libvfio-user.h>
 #include "../api/score.h"
-#include "../card/command.h"
-#include "../card/registers.h"
 #include "faults.h"
+#include "rules.h"
 
-enum { MAX_K = 128, MAX_REGIONS = 256, REGISTER_BYTES = 4096, COPY_SLICE = 1 << 20 };
+enum { MAX_K = 128, MAX_REGIONS = 256, MAX_PEERS = 8, REGISTER_BYTES = 4096, COPY_SLICE = 1 << 20 };
 
 typedef struct { uint64_t row; uint32_t rows, width; } item_entry;
 typedef struct { uint64_t base, bytes; char *here; } region;
 
+// Where each card is, in the --bus file. QEMU 11.1 does not hand the memory of one simulated
+// card to another, so they look here.
+typedef struct { _Atomic uint64_t base, bytes; _Atomic int pid, fd; } peer;
+
 static struct {
   vfu_ctx_t *vfu;
   char *memory;
-  uint64_t memory_bytes, window_bytes;
+  uint64_t window_bytes;
   double ready_at, boot_seconds;
   region regions[MAX_REGIONS];       // host memory and other devices that QEMU let us map
 
-  // registers
+  peer *bus, *me;
+  char *peer_memory[MAX_PEERS];
+
+  queue q;                           // registers, see rules.h
   uint64_t ring_base, busy_ns;
-  uint32_t ring_size, tail, head, enable, interrupt, error;
 
   // faults, see faults.h
   uint32_t fault;
   uint64_t lost_base, lost_bytes, delay_us;
 
   // the running command
-  int running;
   ts_command cmd;
   double start_at;
   uint64_t done;                     // COPY: bytes so far.  SEARCH: position in the segment
@@ -63,8 +72,35 @@ static double now(void) {
 // ---- memory on both sides ----
 
 static void *card_at(uint64_t address, uint64_t bytes) {
-  if (address > card.memory_bytes || bytes > card.memory_bytes - address) return NULL;
-  return card.memory + address;
+  return rule_in_memory(&card.q, address, bytes) ? card.memory + address : NULL;
+}
+
+// Tells the other cards where the server has put this card's window.
+static void update_bus(void) {
+  if (!card.me) return;
+  vfu_pci_config_space_t *c = vfu_pci_get_config_space(card.vfu);
+  uint64_t base = (uint64_t)c->hdr.bars[3].raw << 32 | (c->hdr.bars[2].raw & ~15u);
+  card.me->base = c->hdr.cmd.mse && card.fault != TS_FAULT_DEAD ? base : 0;
+}
+
+static region find_peer(uint64_t address) {
+  for (int i = 0; card.bus && i < MAX_PEERS; i++) {
+    peer *p = &card.bus[i];
+    uint64_t base = p->base, bytes = p->bytes;
+    if (!base || address - base >= bytes) continue;
+    if (!card.peer_memory[i]) {
+      char path[64];
+      snprintf(path, sizeof path, "/proc/%d/fd/%d", p->pid, p->fd);
+      int fd = open(path, O_RDWR);
+      void *m = fd < 0 ? MAP_FAILED : mmap(NULL, bytes, PROT_READ | PROT_WRITE,
+                                           MAP_SHARED | MAP_NORESERVE, fd, 0);
+      if (fd >= 0) close(fd);
+      if (m == MAP_FAILED) continue;
+      card.peer_memory[i] = m;
+    }
+    return (region){base, bytes, card.peer_memory[i]};
+  }
+  return (region){0};
 }
 
 // Reads or writes a PCIe address. Returns 0 if nobody answered.
@@ -76,24 +112,13 @@ static int pcie(uint64_t address, void *data, uint64_t bytes, int write) {
   }
   char *p = data;
   while (bytes) {
-    region *r = card.regions, *end = r + MAX_REGIONS;
-    while (r < end && !(r->bytes && address - r->base < r->bytes)) r++;
-    uint64_t n = bytes;
-    if (r < end) {
-      uint64_t left = r->bytes - (address - r->base);
-      if (n > left) n = left;
-      char *there = r->here + (address - r->base);
-      if (write) memcpy(there, p, n); else memcpy(p, there, n);
-    } else {
-      // Not mapped here, so ask QEMU to do it, a page at a time.
-      dma_sg_t *sg = alloca(dma_sg_size());
-      uint64_t left = 4096 - address % 4096;
-      if (n > left) n = left;
-      if (vfu_addr_to_sgl(card.vfu, (vfu_dma_addr_t)(uintptr_t)address, n, sg, 1,
-                          write ? PROT_WRITE : PROT_READ) != 1) return 0;
-      if (write ? vfu_sgl_write(card.vfu, sg, 1, p, 0) : vfu_sgl_read(card.vfu, sg, 1, p, 0))
-        return 0;
-    }
+    region r = {0};
+    for (int i = 0; i < MAX_REGIONS && !r.bytes; i++)
+      if (address - card.regions[i].base < card.regions[i].bytes) r = card.regions[i];
+    if (!r.bytes) r = find_peer(address);
+    if (!r.bytes) return 0;
+    uint64_t offset = address - r.base, n = r.bytes - offset < bytes ? r.bytes - offset : bytes;
+    if (write) memcpy(r.here + offset, p, n); else memcpy(p, r.here + offset, n);
     address += n; p += n; bytes -= n;
   }
   return 1;
@@ -101,28 +126,24 @@ static int pcie(uint64_t address, void *data, uint64_t bytes, int write) {
 
 // ---- commands: each returns 1 when finished, 0 for more slices, or minus an error code ----
 
-enum { BAD_COMMAND = -TS_ERROR_CODE_BAD_COMMAND, BAD_ADDRESS = -TS_ERROR_CODE_BAD_CARD_ADDRESS,
+enum { BAD_ADDRESS = -TS_ERROR_CODE_BAD_CARD_ADDRESS,
        BAD_MEMORY = -TS_ERROR_CODE_CARD_MEMORY, BAD_READ = -TS_ERROR_CODE_PCIE_READ };
 
 static int copy_slice(void) {
   const ts_command *c = &card.cmd;
-  if (c->flags & ~(TS_TARGET_IS_PCIE | TS_SOURCE_IS_PCIE)) return BAD_COMMAND;
+  if (!c->bytes) return 1;
   uint64_t n = c->bytes - card.done, to = c->target + card.done, from = c->source + card.done;
   if (n > COPY_SLICE) n = COPY_SLICE;
   static char buffer[COPY_SLICE];
   if (c->flags & TS_SOURCE_IS_PCIE) {
     if (!pcie(from, buffer, n, 0)) return BAD_READ;
   } else {
-    void *p = card_at(from, n);
-    if (!p) return BAD_ADDRESS;
-    memcpy(buffer, p, n);
+    memcpy(buffer, card.memory + from, n);
   }
   if (c->flags & TS_TARGET_IS_PCIE) {
     pcie(to, buffer, n, 1);          // PCIe does not say when a write goes nowhere
   } else {
-    void *p = card_at(to, n);
-    if (!p) return BAD_ADDRESS;
-    memcpy(p, buffer, n);
+    memcpy(card.memory + to, buffer, n);
   }
   card.done += n;
   return card.done == c->bytes;
@@ -136,13 +157,10 @@ static void start_query(void) {
 
 static int search_slice(double until) {
   const ts_command *c = &card.cmd;
-  if (c->flags || !c->k || c->k > MAX_K || !c->bytes || c->bytes % 2) return BAD_COMMAND;
   if (card.query == c->query_count) return 1;
-  uint32_t width = c->bytes / 2;
-  uint32_t *rows = card_at(c->query_rows, 4ull * c->query_count);
-  char *results = card_at(c->target, 12ull * c->k * c->query_count);
-  ts_segment *segments = card_at(c->segments, sizeof(ts_segment) * (uint64_t)c->segment_count);
-  if (!rows || !results || !segments) return BAD_ADDRESS;
+  uint32_t *rows = (uint32_t *)(card.memory + c->query_rows);
+  char *results = card.memory + c->target;
+  ts_segment *segments = (ts_segment *)(card.memory + c->segments);
   uint32_t qrows = rows[card.query];
   uint16_t *query = card_at(c->source + card.query_row * c->bytes, qrows * c->bytes);
   if (!query) return BAD_ADDRESS;
@@ -160,10 +178,11 @@ static int search_slice(double until) {
         if (!word) return BAD_ADDRESS;
         if (!(*word >> number % 32 & 1)) continue;
       }
-      if (items[i].width != width || !items[i].rows) continue;
-      uint16_t *item = card_at(items[i].row, items[i].rows * c->bytes);
-      if (!item) return BAD_ADDRESS;
-      float f = maxsim(query, qrows, item, items[i].rows, width);
+      item_entry e = items[i];
+      item_action action = rule_check_item(&card.q, c->bytes, e.row, e.rows, e.width);
+      if (action == ITEM_SKIP) continue;
+      if (action == ITEM_BAD_ADDRESS) return BAD_ADDRESS;
+      float f = maxsim(query, qrows, (uint16_t *)(card.memory + e.row), e.rows, e.width);
       if (isnan(f) || (card.found == c->k && !(f > card.scores[c->k - 1]))) continue;
       uint32_t j = card.found < c->k ? card.found++ : c->k - 1;
       for (; j && f > card.scores[j - 1]; j--) {
@@ -183,57 +202,49 @@ static int search_slice(double until) {
 }
 
 static void raise_interrupt(void) {
-  if (card.interrupt) vfu_irq_trigger(card.vfu, 0);
+  if (card.q.interrupt) vfu_irq_trigger(card.vfu, 0);
+  card.q.interrupt = 0;
 }
 
-static void finish(int result) {
-  card.running = 0;
-  if (result < 0) {
-    card.error = -result;
-    raise_interrupt();
-  } else {
-    int signal = card.cmd.op == TS_CMD_SIGNAL;
-    card.head++;
-    if (signal) raise_interrupt();
-  }
-}
-
-static int ready(void) { return now() >= card.ready_at; }
 static int has_work(void) {
-  return ready() && card.enable && !card.error && card.head != card.tail &&
-         card.fault != TS_FAULT_DEAD;
+  card.q.ready = now() >= card.ready_at;
+  return (card.q.busy || rule_can_start(&card.q)) && card.fault != TS_FAULT_DEAD;
 }
 
 static void run_slice(void) {
   double begin = now();
-  if (!card.running) {
-    uint64_t slot = card.head & ((1ull << card.ring_size) - 1);
-    card.running = 1;
+  if (!card.q.busy) {
+    if (!pcie(card.ring_base + rule_slot(&card.q) * sizeof card.cmd, &card.cmd,
+              sizeof card.cmd, 0))
+      rule_fetch_failed(&card.q);
+    else
+      rule_start_command(&card.q, &card.cmd);
     card.start_at = begin + card.delay_us * 1e-6;
     card.query = 0;
     card.query_row = 0;
     start_query();
-    if (!pcie(card.ring_base + slot * sizeof card.cmd, &card.cmd, sizeof card.cmd, 0))
-      return finish(BAD_READ);
+    raise_interrupt();
+    if (!card.q.busy) return;
   }
-  if ((card.fault == TS_FAULT_HANG && card.cmd.op != TS_CMD_SIGNAL) || card.fault == TS_FAULT_STUCK || begin < card.start_at) {
+  int signal = card.cmd.op == TS_CMD_SIGNAL;
+  if ((card.fault == TS_FAULT_HANG && !signal) || card.fault == TS_FAULT_STUCK ||
+      begin < card.start_at) {
     usleep(200);
     return;
   }
-  int result = BAD_COMMAND;
-  if (card.fault == TS_FAULT_MEMORY && card.cmd.op != TS_CMD_SIGNAL) {
+  int result;                        // 0: not finished
+  if (card.fault == TS_FAULT_MEMORY && !signal) {
     card.fault = TS_FAULT_NONE;
     result = BAD_MEMORY;
-  } else if (card.cmd.op == TS_CMD_COPY) {
-    result = card.cmd.bytes ? copy_slice() : 1;
-  } else if (card.cmd.op == TS_CMD_SEARCH) {
-    result = search_slice(begin + 1e-3);
-  } else if (card.cmd.op == TS_CMD_SIGNAL) {
+  } else if (signal) {
     pcie(card.cmd.target, &card.cmd.source, 8, 1);
     result = 1;
+  } else {
+    result = card.cmd.op == TS_CMD_COPY ? copy_slice() : search_slice(begin + 1e-3);
   }
   card.busy_ns += (now() - begin) * 1e9;
-  if (result) finish(result);
+  if (result) rule_finish_command(&card.q, &card.cmd, result < 0 ? -result : 0);
+  raise_interrupt();
 }
 
 // ---- registers ----
@@ -242,18 +253,18 @@ static uint64_t read_register(uint32_t offset) {
   switch (offset) {
   case TS_REG_ID: return TS_ID_MAGIC_VALUE | (uint64_t)TS_ID_MINOR_VALUE << TS_ID_MINOR_SHIFT |
                          (uint64_t)TS_ID_MAJOR_VALUE << TS_ID_MAJOR_SHIFT;
-  case TS_REG_MEMORY_SIZE: return ready() ? card.memory_bytes : 0;
+  case TS_REG_MEMORY_SIZE: return card.q.ready ? card.q.memory_bytes : 0;
   case TS_REG_SIZES: return 32768 | (uint64_t)MAX_K << TS_SIZES_MAX_K_SHIFT;
-  case TS_REG_CONTROL: return card.enable;
-  case TS_REG_STATUS: return (card.running ? TS_STATUS_BUSY_MASK : 0) |
-                             (card.error ? TS_STATUS_ERROR_MASK : 0) |
-                             card.error << TS_STATUS_ERROR_CODE_SHIFT |
-                             (ready() ? TS_STATUS_READY_MASK : 0);
+  case TS_REG_CONTROL: return card.q.enable;
+  case TS_REG_STATUS: return (card.q.busy ? TS_STATUS_BUSY_MASK : 0) |
+                             (card.q.error ? TS_STATUS_ERROR_MASK : 0) |
+                             card.q.error << TS_STATUS_ERROR_CODE_SHIFT |
+                             (card.q.ready ? TS_STATUS_READY_MASK : 0);
   case TS_REG_RING_BASE: return card.ring_base;
-  case TS_REG_RING_SIZE: return card.ring_size;
-  case TS_REG_RING_TAIL: return card.tail;
-  case TS_REG_RING_HEAD: return card.head;
-  case TS_REG_INTERRUPT: return card.interrupt;
+  case TS_REG_RING_SIZE: return card.q.log2_entries;
+  case TS_REG_RING_TAIL: return card.q.tail;
+  case TS_REG_RING_HEAD: return card.q.head;
+  case TS_REG_INTERRUPT: return card.q.interrupt_enable;
   case TS_REG_SEARCH_UNITS: return 1 | 512 << TS_SEARCH_UNITS_MULTIPLIERS_SHIFT |
                                    128ull << TS_SEARCH_UNITS_PORT_BYTES_SHIFT;
   case TS_REG_FEATURES: return TS_FEATURES_FP16_MASK | TS_FEATURES_EXACT_MASK |
@@ -287,16 +298,17 @@ static void write_register(uint32_t offset, uint64_t value, size_t bytes) {
   r = (uint32_t)value;
   switch (offset) {
   case TS_REG_CONTROL:
-    card.enable = r & TS_CONTROL_ENABLE_MASK;
+    card.q.enable = r & TS_CONTROL_ENABLE_MASK;
     if (r & TS_CONTROL_RESET_UNITS_MASK && card.fault != TS_FAULT_STUCK) {
       if (card.fault == TS_FAULT_HANG) card.fault = TS_FAULT_NONE;
-      if (card.running) finish(-TS_ERROR_CODE_UNIT_RESET);
+      rule_reset_units(&card.q);
+      raise_interrupt();
     }
     return;
-  case TS_REG_STATUS: if (r & TS_STATUS_ERROR_MASK) card.error = 0; return;
-  case TS_REG_RING_SIZE: card.ring_size = r & TS_RING_SIZE_LOG2_ENTRIES_MASK; return;
-  case TS_REG_RING_TAIL: card.tail = r; return;
-  case TS_REG_INTERRUPT: card.interrupt = r & TS_INTERRUPT_ENABLE_MASK; return;
+  case TS_REG_STATUS: if (r & TS_STATUS_ERROR_MASK) card.q.error = 0; return;
+  case TS_REG_RING_SIZE: card.q.log2_entries = r & TS_RING_SIZE_LOG2_ENTRIES_MASK; return;
+  case TS_REG_RING_TAIL: card.q.tail = r; return;
+  case TS_REG_INTERRUPT: card.q.interrupt_enable = r & TS_INTERRUPT_ENABLE_MASK; return;
   case TS_FAULT_KIND: card.fault = r; return;
   case TS_FAULT_DELAY_US: card.delay_us = r; return;
   }
@@ -308,6 +320,7 @@ static ssize_t registers(vfu_ctx_t *vfu, char *data, size_t bytes, loff_t offset
     errno = EINVAL;
     return -1;
   }
+  card.q.ready = now() >= card.ready_at;
   int dead = card.fault == TS_FAULT_DEAD && offset < TS_FAULT_KIND;
   if (write) {
     uint64_t value = 0;
@@ -331,9 +344,8 @@ static ssize_t window(vfu_ctx_t *vfu, char *data, size_t bytes, loff_t offset, b
 
 static int reset(vfu_ctx_t *vfu, vfu_reset_type_t type) {
   (void)vfu; (void)type;
-  card.running = 0;
+  rule_function_reset(&card.q);
   card.ring_base = card.busy_ns = 0;
-  card.ring_size = card.tail = card.head = card.enable = card.interrupt = card.error = 0;
   card.fault = 0;
   card.lost_base = card.lost_bytes = card.delay_us = 0;
   card.ready_at = now() + card.boot_seconds;
@@ -365,7 +377,7 @@ static void check(int ok, const char *what) {
 }
 
 int main(int argc, char **argv) {
-  const char *path = NULL;
+  const char *path = NULL, *bus = NULL;
   uint64_t memory_mb = 1024, window_mb = 0;
   card.boot_seconds = 0.2;
   for (int i = 1; i + 1 < argc; i += 2) {
@@ -373,19 +385,36 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--memory")) memory_mb = strtoull(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "--window")) window_mb = strtoull(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "--boot-ms")) card.boot_seconds = atof(argv[i + 1]) / 1000;
+    else if (!strcmp(argv[i], "--bus")) bus = argv[i + 1];
     else path = NULL, argc = 0;
   }
   if (!path) {
-    fprintf(stderr, "usage: %s --socket PATH [--memory MB] [--window MB] [--boot-ms N]\n", argv[0]);
+    fprintf(stderr, "usage: %s --socket PATH [--memory MB] [--window MB] [--boot-ms N] [--bus FILE]\n",
+            argv[0]);
     return 2;
   }
-  card.memory_bytes = memory_mb << 20;
+  card.q.max_k = MAX_K;
+  card.q.memory_bytes = memory_mb << 20;
   card.window_bytes = (window_mb ? window_mb : memory_mb) << 20;
   int fd = memfd_create("card memory", 0);
-  check(fd >= 0 && !ftruncate(fd, card.memory_bytes), "card memory");
-  card.memory = mmap(NULL, card.memory_bytes, PROT_READ | PROT_WRITE,
+  check(fd >= 0 && !ftruncate(fd, card.q.memory_bytes), "card memory");
+  card.memory = mmap(NULL, card.q.memory_bytes, PROT_READ | PROT_WRITE,
                      MAP_SHARED | MAP_NORESERVE, fd, 0);
   check(card.memory != MAP_FAILED, "card memory");
+
+  if (bus) {
+    int f = open(bus, O_RDWR | O_CREAT, 0600);
+    check(f >= 0 && !ftruncate(f, 4096), "bus file");
+    card.bus = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, f, 0);
+    check(card.bus != MAP_FAILED, "bus file");
+    for (int i = 0; i < MAX_PEERS && !card.me; i++) {
+      int nobody = 0;
+      if (atomic_compare_exchange_strong(&card.bus[i].pid, &nobody, getpid())) card.me = &card.bus[i];
+    }
+    check(card.me != NULL, "too many cards on the bus");
+    card.me->fd = fd;
+    card.me->bytes = card.window_bytes;
+  }
 
   // 1234:5453 is a stand-in. A real card needs a vendor number from PCI-SIG.
   vfu_ctx_t *vfu = card.vfu = vfu_create_ctx(VFU_TRANS_SOCK, path, LIBVFIO_USER_FLAG_RUN_CTX_NB,
@@ -423,6 +452,7 @@ int main(int argc, char **argv) {
       if (errno == ENOTCONN) return 0;         // the virtual machine has stopped
       check(0, "run");
     }
+    update_bus();
     if (has_work()) run_slice();
   }
 }
