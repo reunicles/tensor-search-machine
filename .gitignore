@@ -2,3 +2,4 @@ work/
 __pycache__/
 card/dma/build/
 card/dram/build/
+card/layout/build/

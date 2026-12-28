@@ -1,7 +1,7 @@
 # The machine as a PCIe card
 
-**Status: draft.** The interface files below exist and are checked. No card hardware or
-driver exists yet.
+**Status: draft.** The interface files below exist and are checked. No card hardware exists
+yet.
 
 The first card holds 64 GB of DRAM, as two 32 GB DIMMs, and does exact search only. Data is
 loaded once and stays on the card. A GPU or CPU sends a query and gets back ids and scores.
@@ -25,8 +25,25 @@ The design should be small enough for one person to understand. Five rules follo
 | File | Defines | Checked by |
 |---|---|---|
 | [`api/tensor_search.h`](../api/tensor_search.h) | The calls a program makes, in the style of cuVS, with CUDA-like streams and events | `api/reference.c` implements it in plain C. `api/test_search.py` compares 50 searches with NumPy |
-| [`card/command.h`](../card/command.h) | The 64-byte commands the driver sends to the card | Layout checks when it compiles |
-| [`card/registers.rdl`](../card/registers.rdl) | The card's registers, in SystemRDL | PeakRDL generates the C header and the SystemVerilog register block |
+| [`card/registers.rdl`](../card/registers.rdl), [`card/commands.rdl`](../card/commands.rdl) | The layout of the registers and of the 64-byte commands, in SystemRDL | PeakRDL builds the SystemVerilog register block, and the generated headers compile |
+| [`card/spec/card.sail`](../card/spec/card.sail) | What the card does: start-up, command checks, the queue and errors, in Sail | [`card/spec/check.sh`](../card/spec/check.sh), below |
+
+These are sources. `card/command.h`, `card/registers.h` and `card/spec/layout.sail` are
+generated from them by `card/spec/generate.py`, so C code and the Sail spec cannot disagree
+about a layout.
+
+`check.sh` takes a few seconds and does four things:
+
+1. It fails if a generated file is out of date.
+2. It **proves** the rules in `card/spec/properties.sail` for every possible state and
+   command, with the z3 solver. One example: a copy never leaves the card's memory. Another:
+   after an error nothing runs until the driver clears it.
+3. It turns the spec into C and walks a card through start-up, commands, an error and a
+   reset. The simulated card can be compared with this C code.
+4. It turns the rules into SystemVerilog, which can sit beside the RTL in simulation and
+   check each step.
+
+Not in the spec yet: the checks on id tables and filter bits during a search, and speed.
 
 A search looks like this. With one row per item and per query it is a plain vector search.
 
@@ -50,11 +67,11 @@ finished chip, so the software is ready before the chip arrives.
 - **The driver uses our own DMA engine everywhere.** It does not use the one in the AWS
   shell or in the V80.
 - **One small file per card holds the rest:** the PCIe ids, which PCIe windows hold the
-  registers and the card memory, and how interrupts are routed. The driver does not branch on the kind of card
-  anywhere else.
+  registers and the card memory, and how interrupts are routed. The driver does not branch
+  on the kind of card anywhere else.
 - **One test suite.** `api/test_search.py` calls only the public interface. Set
   `TS_LIBRARY` to run the same searches on another library or card. It also passes with the
-  largest k cut to 32, the size of the small chip.
+  largest k cut to 32, to show that nothing assumes 128.
 
 | Runs on | How the driver reaches it | What it proves |
 |---|---|---|
@@ -62,19 +79,36 @@ finished chip, so the software is ready before the chip arrives.
 | AWS F2 | PCIe | The same driver on real PCIe |
 | Alveo V80 | PCIe | Direct transfers with a GPU and a network card |
 | Our own card | PCIe | DDR5 and full speed |
-| Small chip | PCIe, through an FPGA board that the chip plugs into | The same driver on real silicon |
+| The 12nm chip, on the test board | PCIe | The same driver on real silicon |
 
-The small chip has no PCIe of its own. It plugs into an FPGA board that has PCIe and
-memory. The board shows the host the standard registers and passes the work to the chip, so
-the driver does not change. The chip's design runs inside that FPGA first, in place of the
-chip.
+**The chip goes to the foundry only after the full suite passes** on the simulated card and
+on the FPGA cards. A short part of it must also pass in simulation of the chip's final
+netlist. The parts no FPGA contains need their own tests: the chip's pins, clock generator
+and boot ROM, and the licensed PCIe and DDR5 blocks. Those run in simulation with the
+supplier's models. A fault there can still need a firmware change after the chip arrives.
 
-**The small chip goes to the foundry only after the full suite passes** on the simulated
-card, on AWS F2, and on the FPGA board running the chip's design. A short part of it must
-also pass in a simulation of the chip's final netlist. The parts no FPGA contains
-need their own tests: the chip's pins, clock generator and boot ROM, and on a full PCIe chip
-the licensed PCIe and DDR5 blocks. Those run in simulation with the supplier's models. A
-fault there can still need a firmware change after the chip arrives.
+### Trial layout
+
+[`card/layout/check.sh`](../card/layout/check.sh) places and routes eight of the 512 FP16
+multipliers, with their exact adders, on
+[ASAP7](https://github.com/The-OpenROAD-Project/asap7), a free kit that imitates a 7nm
+process. No foundry makes it, and our chip will be made at 12nm. We use it because it is the
+closest free kit: both have FinFET transistors and tight wiring rules.
+
+| Result for eight multipliers | |
+|---|---|
+| Design rule errors found by the router | 0 |
+| Block size | 57 x 57 micrometers |
+| Clock | 0.6 GHz, from the routed wires, at the kit's typical corner |
+
+- **What it tells us:** the design passes through every layout step without manual work, and
+  where its slow paths are. The slowest path here is one long adder, which needs another
+  pipeline stage before it can reach 1 GHz.
+- **What it cannot tell us:** the area, speed or power at 12nm, where cells are larger and
+  slower. A block that misses 1 GHz here will very likely miss it at 12nm too, but a block
+  that passes here proves nothing about 12nm.
+- **Missing from the kit:** real SRAM blocks, PCIe and DDR5. Its SRAMs are empty boxes with
+  made-up timing.
 
 ## Works with existing search software
 
@@ -183,7 +217,8 @@ uses BAR 2 itself.
 
 **The error code covers reads only.** PCIe does not confirm writes, so the card cannot see
 that a GPU has stopped accepting results. The proposed answer is that the driver follows the
-results with a small COPY that reads their last bytes back from the GPU, and compares them. If
+results with a small COPY that reads their last bytes back from the GPU, and the library
+compares them. If
 the GPU is gone, that read fails. If it was reset and came back, the bytes differ.
 
 **This needs commands to run strictly one after another.** iDMA alone does not ensure it. In
@@ -206,7 +241,7 @@ after it passes the test suite:
 ## Physical and debug interfaces
 
 PCIe and DDR5 carry the work. The slow interfaces start the card, report its health and help
-debug it. This is the list for the full chip. All of it is still a proposal in hardware
+debug it. This is the list for the chip. All of it is still a proposal in hardware
 terms: only the performance counters exist, as registers in the spec.
 
 | Interface | Used for | Status |
@@ -249,45 +284,30 @@ GPIO](https://github.com/lowRISC/opentitan) from OpenTitan, a
 PCIe, memory and JTAG come with a bought card. AWS F2 gives no physical access, so debugging
 there goes over the network, and the firmware log must also be readable through the driver.
 
-### On the small chip
-
-The [ChipFoundry frame](https://github.com/chipfoundry/openframe_user_project) has 44 signal
-pins. The slow interfaces fit and leave 24 for the link to the FPGA board.
-
-| Pins | Count |
-|---|---|
-| JTAG | 5 |
-| SPI flash | 4 |
-| GPIO | 4 |
-| UART | 2 |
-| I2C/I3C | 2 |
-| Clock, reset and external clock select | 3 |
-| Left for the link to the FPGA board | 24 |
-
-One possible link uses 22 of those: 8 data pins each way, plus a clock and two control pins
-each way. At 50 MHz it moves 50 MB/s in each direction. Scan shares the JTAG and GPIO pins.
-Its four GPIO pins would be the two start-up pins and the two triggers.
-The small chip has no PCIe or DDR5, so it has none of their side signals or loopback.
-
 ## Memory sets the speed
 
 These are peak figures from arithmetic at 1 GHz, before any overhead.
 
 | Memory | Bandwidth | 64 GB scan, 8 query rows | 64 GB scan, 32 query rows | 1 million vectors of width 768, one query |
 |---|---|---|---|---|
-| **Our card: two DDR5-6400 DIMMs, each on its own channel** | 102 GB/s | 0.63 s | 2.0 s | 15 ms |
-| One DIMM, for comparison | 51 GB/s | 1.25 s | 2.0 s | 30 ms |
+| **Our card: two DDR5-4800 DIMMs, each on its own channel** | 77 GB/s | 0.83 s | 2.0 s | 20 ms |
+| The same with DDR5-6400, if a faster memory block can be licensed | 102 GB/s | 0.63 s | 2.0 s | 15 ms |
 | HBM, limited by our 128 GB/s port | 128 GB/s | 0.50 s | 2.0 s | 12 ms |
 
-- **Queries should share a scan.** In the time one pass of the data takes, 512 multipliers
-  can score 10 query rows. That can be 10 single-row queries from different agents.
+- **4,800 MT/s is the base case for the chip.** The
+  [DDR5 block we found for TSMC's 12nm process](https://design-reuse.com/sip/ddr5-ddr4-lpddr5-combo-phy-ip-4800mbps-silicon-proven-in-tsmc-12ffc-ip-50264)
+  is listed at that speed and as proven in silicon. The FPGA card can run DDR5 at 6,400.
+- **Queries should share a scan.** Query rows are scored eight at a time. One pass over the
+  data can answer eight single-row queries from different agents.
 - **The SRAM may not need to be 32 MB.** In a scan each tile is used once and replaced,
   so a few MB may be enough to hide the DRAM's delay. The timing model will choose the
-  size. A larger SRAM still helps small collections that are searched again and again.
+  size. It matters more at 12nm, where 32 MB could take nearly half of the chip (a rough
+  estimate). A larger SRAM still helps small collections that are searched again and again.
 - **Sizes that can grow:** DRAM channels, SRAM port width, and the number of search units.
 - **Expect about 92% of the peak rate.** [`card/dram/check.sh`](../card/dram/check.sh)
-  streams reads through DDR5-6400 in Ramulator and gets 94 of 102 GB/s. DRAM refresh takes
-  most of the rest. The full scan becomes 0.68 s, and the last column 16 ms.
+  streams reads through both DIMMs in Ramulator. At 4,800 MT/s it gets 70 of 77 GB/s, so the
+  full scan becomes 0.91 s and the last column 22 ms. At 6,400 MT/s it gets 94 of 102 GB/s,
+  or 0.68 s and 16 ms. DRAM refresh takes most of the rest.
 - **A server CPU has more memory bandwidth.** One
   [AMD EPYC 9655](https://www.amd.com/en/products/processors/server/epyc/9005-series/amd-epyc-9655.html)
   is rated at 614 GB/s. For a plain exact scan, this card takes work off the CPU and does
