@@ -76,6 +76,28 @@ need their own tests: the chip's pins, clock generator and boot ROM, and on a fu
 the licensed PCIe and DDR5 blocks. Those run in simulation with the supplier's models. A
 fault there can still need a firmware change after the chip arrives.
 
+## Works with existing search software
+
+Existing programs should be able to use the card with few changes. The plug-ins sit on top
+of the host interface, so they also run unchanged on every card.
+
+1. **[Faiss](https://github.com/facebookresearch/faiss) first.** The plug-in is a Faiss
+   index that adds and searches on the card. It can be written and tested now, against the
+   plain C version of the interface.
+2. **[Milvus](https://milvus.io) next,** through
+   [Knowhere](https://github.com/zilliztech/knowhere), its search engine. Milvus can also
+   [score items with many rows](https://milvus.io/blog/unlocking-true-entity-level-retrieval-new-array-of-structs-and-max-sim-capabilities-in-milvus.md),
+   as our card does.
+
+Limits of the first Faiss plug-in:
+
+- **Similarity:** dot product, and cosine if the vectors are scaled to length 1. Not
+  Euclidean distance, which is the Faiss default.
+- **One row per item.** Faiss has no items with many rows. Those need our own interface.
+- **FP16 on the card.** Scores can differ slightly from Faiss with FP32, so the test
+  compares with Faiss on the same FP16 values.
+- **Up to 128 results,** or whatever largest k the card reports. No removal of single items.
+
 ## Moving data
 
 Two separate engines move data, because they do different jobs.
@@ -137,8 +159,14 @@ has two 32-bit halves. Two DIMMs therefore need four controllers.
 A network card already has its own DMA engine. If our card exposes its memory as a PCIe
 window, the network card can write documents straight into it. Direct transfers depend on
 the server: Linux allows them below one PCIe switch, and across root ports only on
-hardware it lists as safe. Version 1 copies through host memory, and direct transfers
-follow.
+hardware it lists as safe.
+
+The basic card copies through host memory. Direct transfers are the first feature added
+after it passes the test suite:
+
+1. **In simulation:** two simulated cards in QEMU copy to each other through the driver.
+2. **On the Alveo V80:** a network card writes documents into the card, and a GPU sends
+   queries and receives results, without using host memory.
 
 ## Memory sets the speed
 
