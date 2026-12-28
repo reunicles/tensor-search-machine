@@ -69,7 +69,11 @@ static void *card_at(uint64_t address, uint64_t bytes) {
 
 // Reads or writes a PCIe address. Returns 0 if nobody answered.
 static int pcie(uint64_t address, void *data, uint64_t bytes, int write) {
-  if (address < card.lost_base + card.lost_bytes && card.lost_base < address + bytes) return 0;
+  if (address < card.lost_base + card.lost_bytes && card.lost_base < address + bytes) {
+    if (card.fault != TS_FAULT_LOST_ONES || write) return 0;
+    memset(data, 0xff, bytes);
+    return 1;
+  }
   char *p = data;
   while (bytes) {
     region *r = card.regions, *end = r + MAX_REGIONS;

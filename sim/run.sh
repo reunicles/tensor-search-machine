@@ -12,7 +12,7 @@ set -eu
 cd "$(dirname "$0")/.."
 here=$PWD
 work=$here/work/sim
-[ $# -gt 0 ] || set -- sh sim/tests.sh
+[ $# -gt 0 ] || set -- python3 sim/test_card.py
 [ -x "$work/card" ] || { echo "run sim/setup.sh first" >&2; exit 2; }
 
 run=$(mktemp -d)
@@ -34,9 +34,9 @@ accel=tcg,thread=multi; cpu=max
 link() { printf '{"driver":"vfio-user-pci","bus":"%s","socket":{"path":"%s","type":"unix"}}' "$1" "$2"; }
 status=0
 timeout "${TIMEOUT:-900}" "$work/qemu/build/qemu-system-x86_64" \
-  -machine q35,memory-backend=ram -accel "$accel" -cpu "$cpu" -smp 4 -m 2G \
+  -machine q35,memory-backend=ram -accel "$accel" -cpu "$cpu" -smp 2 -m 2G \
   -object memory-backend-memfd,id=ram,size=2G,share=on \
-  -nodefaults -nographic -no-reboot -serial stdio \
+  -global q35-pcihost.pci-hole64-size=256G -nodefaults -nographic -no-reboot -serial stdio \
   -kernel "$work/linux/arch/x86/boot/bzImage" \
   -append "console=ttyS0 quiet loglevel=5 panic=-1 pci=realloc root=host rootfstype=9p rootflags=trans=virtio,version=9p2000.L,msize=512000,cache=loose ro init=$here/sim/guest.sh -- $here $run" \
   -fsdev local,id=files,path=/,security_model=none,readonly=on,multidevs=remap \
@@ -45,5 +45,5 @@ timeout "${TIMEOUT:-900}" "$work/qemu/build/qemu-system-x86_64" \
   -device xio3130-downstream,id=down0,bus=up,chassis=2,slot=0 \
   -device xio3130-downstream,id=down1,bus=up,chassis=3,slot=1 \
   -device "$(link down0 "$run/card0")" -device "$(link down1 "$run/card1")" \
-  < /dev/null | tee "$run/log" || status=$?
-grep -q '^guest: passed' "$run/log"
+  < /dev/null | tee "$work/log" || status=$?
+grep -q '^guest: passed' "$work/log"
