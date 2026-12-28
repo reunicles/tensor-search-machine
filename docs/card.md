@@ -182,8 +182,15 @@ The window is BAR 2 on our own cards. On AWS F2 it has to be BAR 4, because Amaz
 uses BAR 2 itself.
 
 **The error code covers reads only.** PCIe does not confirm writes, so the card cannot see
-that a GPU has stopped accepting results. The driver has to learn that from the GPU's own
-driver.
+that a GPU has stopped accepting results. The proposed answer is that the driver follows the
+results with a small COPY that reads their last bytes back from the GPU, and compares them. If
+the GPU is gone, that read fails. If it was reset and came back, the bytes differ.
+
+**This needs commands to run strictly one after another.** iDMA alone does not ensure it. In
+simulation, with two copies queued back to back, the second one read its source before the
+first had written it. The card must therefore wait until a copy's writes are confirmed before
+it starts the next command. PCIe then keeps the read behind the writes on the link, as long as
+ID-based ordering is off.
 
 Direct transfers depend on
 the server: Linux allows them below one PCIe switch, and across root ports only on

@@ -6,6 +6,8 @@ addrmap ts_card {
   name = "Tensor search card";
   desc = "The driver writes 64-byte commands to a ring in host memory and moves the
           tail. The card fetches them, runs them in order, and moves the head.
+          A command starts only after the one before it has finished, and a COPY has
+          finished only when all its writes are confirmed.
           Every card has the same registers: the simulator, each FPGA card and the chip.
           Software reads the sizes, and never decides by the kind of card.
 
