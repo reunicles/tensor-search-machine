@@ -2,8 +2,8 @@
 
 | File | Contents |
 |---|---|
-| `Xtsearch/xtsearch_insts.sail` | The three instructions: encoding, reserved cases, results, assembly syntax |
-| `Xtsearch/xtsearch_types.sail` | The element formats of the dot product (FP16 only for now) |
+| `Xtsearch/xtsearch_insts.sail` | The four instructions: encoding, reserved cases, results, assembly syntax |
+| `Xtsearch/xtsearch_types.sail` | The element formats of the dot products (FP16 only for now) |
 | `integration.patch` | Registers the extension with the official RISC-V model |
 
 The spec is written in [Sail](https://github.com/rems-project/sail). It passes the Sail

@@ -2,7 +2,7 @@
 <rect width="760" height="640" fill="#fff"/>
 <text x="24" y="34" font-size="15" fill="#1a1a19" text-anchor="start" font-weight="600">Eight dot-product lanes match one full-width SRAM read per cycle</text>
 <rect x="24" y="52" width="712" height="100" rx="8" fill="#f1f1ee" stroke="#a8a69c"/>
-<text x="40" y="74" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">32 MB SRAM</text>
+<text x="40" y="74" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">2 MB SRAM in each search unit</text>
 <rect x="40" y="88" width="158" height="50" rx="8" fill="#fff" stroke="#a8a69c" stroke-width="1.25"/>
 <text x="119" y="109" font-size="13" fill="#1a1a19" text-anchor="middle">Item table</text>
 <text x="119" y="126" font-size="11.5" fill="#5c5b56" text-anchor="middle">address, rows, width</text>
@@ -31,7 +31,7 @@
 <text x="296" y="304" font-size="11.5" fill="#5c5b56" text-anchor="start">running scores and the top-k list</text>
 <rect x="280" y="358" width="416" height="100" rx="8" fill="#dde9f8" stroke="#2a78d6" stroke-width="2"/>
 <text x="296" y="382" font-size="13" fill="#1a1a19" text-anchor="start" font-weight="600">8 dot-product lanes</text>
-<text x="680" y="382" font-size="11.5" fill="#1a1a19" text-anchor="end">ts.vfwbdot.vv</text>
+<text x="680" y="382" font-size="11.5" fill="#1a1a19" text-anchor="end">ts.vfwbdot.vv, ts.vlfwbdot</text>
 <rect x="296.0" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
 <rect x="344.5" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>
 <rect x="393.0" y="393" width="44" height="18" rx="4" fill="#a9c8ee" stroke="#2a78d6"/>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The three Xtsearch instructions as a Spike plugin, written separately from the
+// The Xtsearch instructions as a Spike plugin, written separately from the
 // Sail version so that the two simulators can be checked against each other. The
 // exact sum uses 128-bit floats, whose 113-bit significand holds any sum of FP16
 // products exactly.
@@ -20,25 +20,29 @@ static void require_ok(bool ok, insn_t insn) {
   if (!ok) throw trap_illegal_instruction(insn.bits());
 }
 
-static reg_t do_dot(processor_t *p, insn_t insn, reg_t pc) {
+// Whether the sums in register rd, block 0 to 7, may collect the scores of eight rows.
+static bool dot_is_legal(processor_t *p, unsigned rd, unsigned group, unsigned block) {
   auto &vu = p->VU;
   auto *s = p->get_state();
-  unsigned group = insn.rs2() & 24, block = insn.rs2() & 7;
   unsigned dest_regs = std::max(1, int(256 / vu.VLEN));
-  require_ok(s->sstatus->enabled(SSTATUS_VS) && s->sstatus->enabled(SSTATUS_FS) && !vu.vill &&
-                 vu.vsew == 16 && vu.vflmul == 1 && vu.vstart->read() == 0 &&
-                 (block == 0 || block * 256 < vu.VLEN) && insn.rd() % dest_regs == 0 &&
-                 (insn.rs1() < insn.rd() || insn.rs1() >= insn.rd() + dest_regs) &&
-                 (insn.rd() + dest_regs <= group || insn.rd() >= group + 8),
-             insn);
+  return s->sstatus->enabled(SSTATUS_VS) && s->sstatus->enabled(SSTATUS_FS) && !vu.vill &&
+         vu.vsew == 16 && vu.vflmul == 1 && vu.vstart->read() == 0 &&
+         (block == 0 || block * 256 < vu.VLEN) && rd % dest_regs == 0 &&
+         (rd + dest_regs <= group || rd >= group + 8);
+}
+
+static void score_row(processor_t *p, const std::vector<uint16_t> &row, unsigned rd,
+                      unsigned group, unsigned block) {
+  auto &vu = p->VU;
+  auto *s = p->get_state();
   auto saved_rm = softfloat_roundingMode;
   softfloat_roundingMode = softfloat_round_near_even;
   softfloat_exceptionFlags = 0;
-  for (unsigned j = 0; j < 8 && vu.vl->read(); j++) {
+  for (unsigned j = 0; j < 8 && !row.empty(); j++) {
     float128_t zero = i32_to_f128(0), sum = zero;
     bool nan = false, inf[2] = {false, false};
-    for (reg_t i = 0; i < vu.vl->read(); i++) {
-      float128_t prod = f128_mul(f16_to_f128(f16(vu.elt<uint16_t>(insn.rs1(), i))),
+    for (reg_t i = 0; i < row.size(); i++) {
+      float128_t prod = f128_mul(f16_to_f128(f16(row[i])),
                                  f16_to_f128(f16(vu.elt<uint16_t>(group + j, i))));
       auto cls = f128_classify(prod);
       if (cls & 0x300) nan = true;
@@ -50,13 +54,38 @@ static reg_t do_dot(processor_t *p, insn_t insn, reg_t pc) {
     if (nan || (inf[0] && inf[1])) total = f32(0x7fc00000);
     else if (inf[0] || inf[1]) total = f32(inf[1] ? 0xff800000 : 0x7f800000);
     else total = f128_to_f32(sum);
-    auto &acc = vu.elt<float32_t>(insn.rd(), block * 8 + j, true);
+    auto &acc = vu.elt<float32_t>(rd, block * 8 + j, true);
     acc = f32_add(acc, total);
   }
   if (softfloat_exceptionFlags) s->fflags->write(s->fflags->read() | softfloat_exceptionFlags);
   softfloat_exceptionFlags = 0;
   softfloat_roundingMode = saved_rm;
   s->sstatus->dirty(SSTATUS_VS);
+}
+
+static reg_t do_dot(processor_t *p, insn_t insn, reg_t pc) {
+  auto &vu = p->VU;
+  unsigned rd = insn.rd(), group = insn.rs2() & 24, block = insn.rs2() & 7;
+  unsigned dest_regs = std::max(1, int(256 / vu.VLEN));
+  require_ok(dot_is_legal(p, rd, group, block) &&
+                 (insn.rs1() < rd || insn.rs1() >= rd + dest_regs),
+             insn);
+  std::vector<uint16_t> row;
+  for (reg_t i = 0; i < vu.vl->read(); i++) row.push_back(vu.elt<uint16_t>(insn.rs1(), i));
+  score_row(p, row, rd, group, block);
+  return pc + 4;
+}
+
+static reg_t do_load_dot(processor_t *p, insn_t insn, reg_t pc) {
+  auto &x = p->get_state()->XPR;
+  unsigned group = (insn.bits() >> 25 & 3) * 8, block = insn.bits() >> 27 & 7;
+  require_ok(insn.rs1() != 0 && dot_is_legal(p, insn.rd(), group, block), insn);
+  reg_t address = x[insn.rs1()], step = x[insn.rs2()];
+  std::vector<uint16_t> row;
+  for (reg_t i = 0; i < p->VU.vl->read(); i++)
+    row.push_back(p->get_mmu()->load<uint16_t>(address + 2 * i));
+  score_row(p, row, insn.rd(), group, block);
+  x.write(insn.rs1(), address + step);
   return pc + 4;
 }
 
@@ -105,10 +134,11 @@ struct tsearch_t : public extension_t {
   const char *name() const override { return "tsearch"; }
   std::vector<insn_desc_t> get_instructions(const processor_t &) override {
     auto bad = &::illegal_instruction;
-    auto rv64 = [&](insn_bits_t match, insn_func_t f) {
-      return insn_desc_t{match, 0xfe00707f, bad, f, bad, f, bad, f, bad, f};
+    auto rv64 = [&](insn_bits_t match, insn_func_t f, insn_bits_t mask = 0xfe00707f) {
+      return insn_desc_t{match, mask, bad, f, bad, f, bad, f, bad, f};
     };
-    return {rv64(0x0200200b, do_dot), rv64(0x0000000b, do_topk), rv64(0x0000100b, do_ldshape)};
+    return {rv64(0x0200200b, do_dot), rv64(0x0000300b, do_load_dot, 0xc000707f),
+            rv64(0x0000000b, do_topk), rv64(0x0000100b, do_ldshape)};
   }
   std::vector<disasm_insn_t *> get_disasms(const processor_t *) override { return {}; }
 };

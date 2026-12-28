@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // One search, whose trace feeds the timing model. timing.py makes the data and the right
 // answers, and defines ROWS, WIDTH, ITEMS, K and one of the search loops:
-//   LOOP=0  tsearch_kernel.h, one query
 //   LOOP=1  ts_search_maxsim, one query
 //   LOOP=2  ts_search_batch, each query row is a query of its own
 #include "common.h"
@@ -21,9 +20,7 @@ static int64_t top[LISTS * K] __attribute__((aligned(128)));
 int main(void) {
   ts_query q = ts_query_pack(query, ROWS, WIDTH, packed);
   MARK(1);
-#if LOOP == 0
-  ts_search(&q, table, ITEMS, top, K);
-#elif LOOP == 1
+#if LOOP == 1
   ts_search_maxsim(&q, table, ITEMS, top, K);
 #else
   ts_search_batch(&q, table, ITEMS, top, K);
