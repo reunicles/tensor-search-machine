@@ -1,34 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Support layer of the simulated card.
-#include "base.h"
-#include "slow.h"
+// Support layer of the simulated card. Its clock, PCIe and memory need no settings.
 #include "support.h"
 
+const uint32_t support_khz = 1000000;
 const uint32_t support_platform = 1;
 
-int support_start_clocks(uint32_t *khz) {
-  *khz = 1000000;
-  return 1;
-}
-int support_start_pcie(uint64_t *window_bytes) {
-  *window_bytes = device_read(SIM_WINDOW_BYTES);
-  return 1;
-}
-int support_start_memory(uint64_t *bytes) {
-  while (!device_read(SIM_STARTED)) wait_for_event();
-  *bytes = device_read(SIM_MEMORY_BYTES);
-  return 1;
-}
-int support_memory_errors(uint64_t *not_corrected) {
-  *not_corrected = device_read(SIM_MEMORY_ERRORS);
-  return 1;
-}
-int support_read_sensors(int *celsius, int *millivolts) {
-  *celsius = 45;
-  *millivolts = 800;
-  return 1;
-}
-int support_flash_read(uint32_t at, void *to, uint32_t n) { return flash_read(at, to, n); }
-int support_flash_write(uint32_t at, const void *from, uint32_t n) { return flash_write(at, from, n); }
-void support_reset_units(void) { device_write(SYSTEM_RESET_UNITS, 1); }
-void support_log(char c) { uart_put(c); }
+int support_setup_clocks(void) { return 1; }
+int support_setup_pcie(void) { return 1; }
+int support_setup_memory(void) { return 1; }

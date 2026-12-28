@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// Compares firmware/rules.h, which the firmware and the simulated card use, with card/spec/card.sail: random
-// states and commands, half of them close to the limits. Built by test_rules.sh.
+// Compares firmware/rules.h with card/spec/card.sail, and sim/blocks.h and firmware/boot_rules.h
+// with card/spec/chip.sail: random states and commands, half of them close to the limits. Built
+// by test_rules.sh.
 #include <stdio.h>
 #include <stdlib.h>
 #include "card_model.h"
 #include "rules.h"
+#include "blocks.h"
+#include "boot_rules.h"
 
 unit zmain(unit u) { return u; }
 
@@ -56,10 +59,88 @@ static int code(enum error e) {
 #define CHECK(name, what) \
   do { if (!(what)) { printf("%s differs from the spec, case %d\n", name, i); return 1; } } while (0)
 
+// ---- the blocks inside the chip ----
+
+static struct inner_queue inner_state(const inner_queue *q) {
+  struct inner_queue s = {.c = spec_state(&q->q), .reset_units = q->reset_units,
+                          .function_reset = q->function_reset};
+  return s;
+}
+static int same_inner(struct inner_queue s, const inner_queue *q) {
+  return same(s.c, &q->q) && s.reset_units == !!q->reset_units && s.function_reset == !!q->function_reset;
+}
+static struct engine engine_model(const engine_state *e) {
+  struct engine s = {.running = e->running, .waiting = e->waiting, .status = e->status,
+                     .overrun = e->overrun, .finished = e->finished};
+  return s;
+}
+static int same_engine(struct engine s, const engine_state *e) {
+  return s.running == !!e->running && s.waiting == e->waiting && s.status == e->status &&
+         s.overrun == !!e->overrun && s.finished == e->finished;
+}
+static int program_number(enum program p) {
+  return p == MAIN ? FROM_MAIN : p == BACKUP ? FROM_BACKUP : p == MONITOR ? FROM_MONITOR : FROM_DEBUGGER;
+}
+
+static int test_chip(void) {
+  int may = 0, cases = 200000;
+  sail_int unit;
+  CREATE(sail_int)(&unit);
+  for (int i = 0; i < cases; i++) {
+    inner_queue q = {.q = {.ready = rand() % 8 != 0, .enable = rand() % 8 != 0, .busy = rand() % 2,
+                           .interrupt_enable = rand() % 2, .interrupt = rand() % 4 == 0,
+                           .error = rand() % 4 ? 0 : 1 + rand() % 5, .head = bits(),
+                           .log2_entries = rand() % 32, .max_k = 128, .memory_bytes = 1 << 30},
+                     .reset_units = rand() % 2, .function_reset = rand() % 4 == 0}, t;
+    q.q.tail = q.q.head + rand() % 3;
+    struct inner_queue s = inner_state(&q);
+    uint32_t error = rand() % 2 ? 0 : 1 + rand() % 5, signal = rand() % 2;
+    may += block_may_claim(&q);
+    CHECK("may_claim", may_claim(s) == !!block_may_claim(&q));
+    t = q; block_claim(&t); CHECK("claim", same_inner(claim(s), &t));
+    t = q; block_finish(&t, error, signal); CHECK("finish", same_inner(finish(s, error, signal), &t));
+    t = q; block_ask_for_reset(&t); CHECK("ask_for_reset", same_inner(ask_for_reset(s), &t));
+    t = q; block_pcie_reset(&t); CHECK("pcie_reset", same_inner(pcie_reset(s), &t));
+
+    engine_state e = {.running = rand() % 4 != 0, .overrun = rand() % 4 == 0, .finished = bits()}, f;
+    if (e.running) e.waiting = rand() % 3; else e.status = rand() % 6;
+    if (e.status == TS_ENGINE_STATUS_BUSY) e.status = 0;
+    uint32_t result = rand() % 2 ? 0 : 2 + rand() % 3;
+    f = e; block_go(&f); CHECK("go", same_engine(go(engine_model(&e)), &f));
+    f = e; block_copy_over(&f, result); CHECK("copy_over", same_engine(copy_over(engine_model(&e), result), &f));
+    CHECK("read_status", read_status(engine_model(&e)) == block_status(&e));
+
+    uint32_t unit_number = rand() % TS_CHIP_SEARCH_UNITS;
+    static const uint64_t edges[] = {0, TS_MAP_SRAM, TS_MAP_SRAM + TS_MAP_SRAM_BYTES, TS_MAP_QUEUE,
+      TS_MAP_SRAM + TS_CHIP_SEARCH_UNITS * TS_MAP_SRAM_BYTES, TS_MAP_DRAM, TS_MAP_DRAM + TS_MAP_DRAM_BYTES};
+    uint64_t address = rand() % 8 ? edges[rand() % 7] + bits() % 65 - 32 : bits();
+    mpz_set_ui(unit, unit_number);
+    CHECK("streamer_may_write", streamer_may_write(unit, address) ==
+          !!block_streamer_may_write(unit_number, address, TS_MAP_SRAM_BYTES));
+    CHECK("may_reach", may_reach(DMA_ENGINE, address) == !!block_dma_may_reach(address, TS_MAP_SRAM_BYTES));
+
+    uint32_t pending = bits() & 0xfff, set = bits() & 0xfff, clear = bits() & 0xfff, left = rand() % 4;
+    CHECK("next_pending", next_pending(pending, set, clear) == block_next_pending(pending, set, clear));
+    uint32_t left_after = left;
+    int resets = block_watchdog_step(&left_after);
+    __auto_type w = watchdog_step(left, false);
+    CHECK("watchdog_step", w.tup0 == left_after && w.tup1 == !!resets);
+
+    uint32_t mode = rand() % 4, m = rand() % 2, after = rand() % 2;
+    enum program p = first_choice(mode, m, after);
+    CHECK("first_choice", program_number(p) == boot_first_choice(mode, m, after));
+    CHECK("next_choice", program_number(next_choice(p, false)) == boot_next_choice(program_number(p)));
+  }
+  KILL(sail_int)(&unit);
+  printf("%d random states of the chip's blocks match the spec (%d could claim a command)\n", cases, may);
+  return may < cases / 20;
+}
+
 int main(void) {
   const enum error errors[] = {E_none, E_card_memory, E_pcie_read, E_bad_card_address};
   int accepted = 0, scored = 0, cases = 200000;
   model_init();
+  if (test_chip()) return 1;
   for (int i = 0; i < cases; i++) {
     uint64_t memory = 1ull << (20 + rand() % 20);
     queue q = {.ready = rand() % 8 != 0, .enable = rand() % 8 != 0, .busy = rand() % 2,

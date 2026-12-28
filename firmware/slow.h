@@ -6,55 +6,18 @@
 #ifndef TS_SLOW_H
 #define TS_SLOW_H
 #include <stdint.h>
-#include "../card/chip.h"
+#include "../card/chip_registers.h"
 
-// 32-bit registers.
-#define UART_CTRL           (TS_MAP_UART + 0x10)
-#define UART_CTRL_TX        1
-#define UART_CTRL_RX        2
-#define UART_CTRL_NCO_SHIFT 16
-#define UART_STATUS         (TS_MAP_UART + 0x14)
-#define UART_TX_FULL        1
-#define UART_RX_EMPTY       0x20
-#define UART_RDATA          (TS_MAP_UART + 0x18)
-#define UART_WDATA          (TS_MAP_UART + 0x1c)
+#define SPI_RECEIVE         (1 << TS_SPI_FLASH_COMMAND_DIRECTION_SHIFT)
+#define SPI_SEND            (2 << TS_SPI_FLASH_COMMAND_DIRECTION_SHIFT)
 
-#define PINS_IN             (TS_MAP_GPIO + 0x10)
-#define PINS_OUT            (TS_MAP_GPIO + 0x14)
-#define PINS_OUT_ENABLE     (TS_MAP_GPIO + 0x20)
-
-#define SPI_CONTROL         (TS_MAP_SPI_FLASH + 0x10)
-#define SPI_ENABLE          0x80000000
-#define SPI_OUTPUT_ENABLE   0x20000000
-#define SPI_STATUS          (TS_MAP_SPI_FLASH + 0x14)
-#define SPI_READY           0x80000000
-#define SPI_ACTIVE          0x40000000
-#define SPI_TX_FULL         0x20000000
-#define SPI_RX_EMPTY        0x01000000
-#define SPI_CONFIG          (TS_MAP_SPI_FLASH + 0x18)
-#define SPI_CHIP            (TS_MAP_SPI_FLASH + 0x1c)
-#define SPI_COMMAND         (TS_MAP_SPI_FLASH + 0x20)
-#define SPI_KEEP_SELECTED   1
-#define SPI_RECEIVE         (1 << 3)
-#define SPI_SEND            (2 << 3)
-#define SPI_LENGTH_SHIFT    5             // length minus 1
-#define SPI_RXDATA          (TS_MAP_SPI_FLASH + 0x24)
-#define SPI_TXDATA          (TS_MAP_SPI_FLASH + 0x28)
-#define SPI_ERRORS          (TS_MAP_SPI_FLASH + 0x30)
-
-// What the pins do, from docs/card.md.
-#define PINS_MODE           0x03
-#define MODE_NORMAL         0
-#define MODE_JTAG           1             // load nothing, wait for a debugger
-#define MODE_BACKUP         2             // skip the first copy of the firmware
-#define MODE_SMALL_WINDOW   3             // 256 MB PCIe window
+// Pins, from docs/card.md. The two start-up pins are in boot_rules.h.
 #define PIN_ALIVE           0x04
 #define PIN_FAULT           0x08
 #define PIN_TRIGGER_IN      0x10
 #define PIN_TRIGGER_OUT     0x20
 
-// Proposed: the slow blocks run from a 100 MHz oscillator on the board. They must work before
-// any clock generator is set up, and without a server, whose slot brings the PCIe clock.
+// The slow blocks run from the board's oscillator, whatever the clock generator does.
 #define SLOW_CLOCK_HZ       100000000
 #define UART_BAUD           115200
 
@@ -64,6 +27,7 @@
 #define FLASH_PAGE          0x100         // the most that one command can write
 
 void slow_start(void);
+// The UART takes 87 us for a character and queues 32. This waits while the queue is full.
 void uart_put(char c);
 int uart_get(void);                       // -1 if nothing has arrived
 uint32_t pins_read(void);

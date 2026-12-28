@@ -9,7 +9,7 @@ import os, pty, random, select, shutil, struct, subprocess, sys, tempfile, time,
 work = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work", "sim", "")
 MAIN, BACKUP, MONITOR, SCRATCH = 0, 0x80000, 0x100000, 0x1ff000
 JTAG, BACKUP_MODE = 1, 2                                       # start-up pins
-SRAM, DRAM, QUEUE = 0x80000000, 0x1000000000, 0x40003000
+SRAM, DRAM, WATCHDOG, RESET_CHIP = 0x80000000, 0x1000000000, 0x1000400c, 0x10004008
 good = open(work + "flash.bin", "rb").read()
 
 class Card:
@@ -21,12 +21,14 @@ class Card:
         if typed: os.write(self.uart, typed)
         self.log = ""
         self.process = subprocess.Popen([work + "card", "--rom", work + "rom.elf", "--flash", self.flash,
-            "--uart", os.ttyname(other), "--pins", str(pins), "--memory", "64", *options])
+            "--uart", os.ttyname(other), "--pins", str(pins), "--memory", "64", *options],
+            stderr=open(self.folder + "/errors", "w"))
         self.other = other
     def __enter__(self): return self
     def __exit__(self, *_):
         self.process.kill(); self.process.wait()
         os.close(self.uart); os.close(self.other); shutil.rmtree(self.folder)
+    def errors(self): return open(self.folder + "/errors").read()
     def until(self, *ends, seconds=60):
         """What the card writes up to the first of these texts."""
         begin, text = time.time(), ""
@@ -92,13 +94,50 @@ def test_header_that_lies():
         header += struct.pack("<I", zlib.crc32(header))
         assert boots(header + good[64:]) == "backup", (size, memory)
 
+def test_pcie_starts_in_time():
+    """20 ms after a reset. This adds up what is known: 10 ns for an instruction at 100 MHz, 320 ns
+    for a byte from the flash at 25 MHz, and 87 us for a character if the UART neither queues it
+    nor sends it while the flash is read. A real core needs more than one cycle for some instructions, so there has to be room left."""
+    for flash in (good, damaged(MAIN + 10)):
+        with Card(flash) as card:
+            card.until("ready:")
+            line, = [l for l in card.errors().split("\n") if "link enabled" in l]
+            instructions, flash_bytes, characters = [int(w) for w in line.split() if w.isdigit()]
+            full = 32768 / flash_bytes                 # as if the firmware had its largest size
+            ms = full * (instructions * 10e-6 + flash_bytes * 320e-6) 
+            ms += max(0, characters - 32 - flash_bytes * 320e-6 / 87e-3) * 87e-3
+            print(f"        {instructions} instructions, {flash_bytes} bytes, {characters} characters: "
+                  f"{ms:.1f} ms with a firmware of 32 KB")
+            assert ms < 17
+
+def test_watchdog_starts_the_backup():
+    with monitor() as card:
+        assert "from the backup copy, after the watchdog" in (os.write(card.uart, b"write %d 100\r" % WATCHDOG),
+                                                              card.until("ready:"))[1]
+        card.errors().index("watchdog resets")
+    with monitor() as card:                            # any other reset starts the main copy again
+        os.write(card.uart, b"write %d %d\r" % (RESET_CHIP, 0x5453))
+        text = card.until("ready:")
+        assert "copy 1 good" in text and "backup" not in text, text
+
+def test_main_firmware_feeds_the_watchdog():
+    with Card() as card:
+        card.until("ready:")
+        time.sleep(5)
+        assert "watchdog" not in card.errors(), card.errors()
+
+def test_registers_have_one_size():
+    with monitor() as card:
+        assert "10004000: 10" in card.ask("read 0x10004000")
+        assert "FAIL" in card.ask("read 0x10004004 200")    # past the last one
+
 def test_monitor_finds_a_good_card_good():
     with monitor() as card:
         text = card.ask("all")
         assert "FAIL" not in text and text.count("pass ") == 8, text
 
 def test_monitor_finds_broken_memory():
-    for address, test in ((DRAM + 0x123456, "ddr"), (SRAM + 0x1234567, "sram")):
+    for address, test in ((DRAM + 0x123456, "ddr"), (SRAM + 0x1234567 % 0x400000, "sram")):
         with monitor(options=("--stuck", f"{address}:5")) as card:
             text = card.ask(test)
             where, bits = address & ~7, 1 << (8 * (address & 7) + 5)
