@@ -55,6 +55,57 @@ def shuffled(lines):
     return out
 
 
+def pack(lines, names, slow=False):
+    """What the recorder would write for a log, as its description in chip.rdl says."""
+    who_codes = {m.name: m.value for m in names.entry.get_child_by_name("who").get_property("encode")}
+    kind_codes = {m.name: m.value for m in names.entry.get_child_by_name("kind").get_property("encode")}
+    note = min(a for a, r in names.chip.items() if r.plain == "trace.note")
+    entries, last, before = [], {}, 0
+
+    def add(time, who, kind, value, address=0, wide=0):
+        nonlocal before
+        if time >> 24 != before >> 24:
+            entries.append((time, "chip", "clock", time, (time >> 24) - (before >> 24), 1))
+        before = time
+        entries.append((time, who, kind, value, address, wide))
+
+    for line in lines:
+        if line.startswith("#"):
+            continue
+        time, who, kind, *rest = line.split()
+        time = int(time) // 10
+        if kind in ("r", "w"):
+            space, address, size, value = rest[0], int(rest[1], 0), int(rest[2]), rest[3]
+            address += names.card_base if space == "card" else 0
+            if not slow and names.chip.get(address & ~3) and names.chip[address & ~3].block in ("uart", "spi_flash"):
+                continue
+            if kind == "r" and last.get(who) == rest:
+                continue
+            last[who] = rest if kind == "r" else None
+            trap = value == "trap"
+            add(time, who, "trap" if trap else "read" if kind == "r" else "write",
+                int(kind == "w") if trap else int(value, 0), address, int(size == 8))
+        elif kind == "command":
+            raw = bytes.fromhex(rest[1])
+            for i in range(8):
+                add(time, "core0", "write", int.from_bytes(raw[8 * i:8 * i + 8], "little"), note + 8 * i, 1)
+        elif kind == "done":
+            add(time, who, "done", int(rest[0]))
+        elif kind == "reset":
+            causes = {f.inst_name: 1 << f.low for f in names.causes.fields()} | {"function": 0x100, "units": 0x200}
+            add(time, "chip", "reset", causes[rest[0]])
+        else:
+            add(time, "chip", "interrupt", 0)
+    ring = bytearray(names.ring_bytes)
+    fields = {f.inst_name: f.low for f in names.entry.fields()}
+    for i, (time, who, kind, value, address, wide) in enumerate(entries):
+        event = ((time & 0xFFFFFF) << fields["ticks"] | address << fields["address"] | who_codes[who] << fields["who"]
+                 | kind_codes[kind] << fields["kind"] | wide << fields["wide"])
+        at = i * 16 % len(ring)
+        ring[at:at + 16] = value.to_bytes(8, "little") + event.to_bytes(8, "little")
+    return bytes(ring), len(entries)
+
+
 def main():
     good = log("good", search())
     _, text = output(t.show_log, good, False)
@@ -101,6 +152,19 @@ def main():
             assert "line 2" in str(problem)
         else:
             raise AssertionError(wrong)
+    # The recorder of a chip keeps the same story, also over a pause longer than its clock bits.
+    names = t.Names()
+    story = search(start_at=700) + ["900000000 chip reset units"] + search(start_at=900000100, item=0x20000) + ["900009000 chip reset watchdog"]
+    unpacked = t.unpack(*pack(story, names))
+    result, text = output(t.compare, log("story", story), log("unpacked", unpacked[1:]))
+    assert result == 0, text
+    times = [int(line.split()[0]) for line in unpacked if line[0] != "#"]
+    assert times == sorted(times) and times[-1] == 900009000 and times[0] == 700, times
+    long = [line for i in range(200) for line in search(start_at=700 + i * 50000000)]
+    ring, position = pack(long, names)
+    unpacked = t.unpack(ring, position)
+    assert position > 2048 and "older entries are gone" in unpacked[2]
+    assert unpacked[-1] == long[-1] and int(unpacked[3].split()[0]) in {int(line.split()[0]) for line in long}
     print("   the trace reader passes")
 
 

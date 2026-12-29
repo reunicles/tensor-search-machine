@@ -82,8 +82,8 @@ dma          = { base = 0x4000_2000, bytes = 0x0000_1000, registers = "chip.rdl:
 queue        = { base = 0x4000_3000, bytes = 0x0000_1000, registers = "chip.rdl:ts_queue" }
 pcie         = { base = 0x4000_4000, bytes = 0x0000_1000, registers = "chip.rdl:ts_pcie" }
 memory       = { base = 0x4000_5000, bytes = 0x0000_1000, registers = "chip.rdl:ts_memory" }
-trace        = { base = 0x4000_6000, bytes = 0x0000_1000, registers = "chip.rdl:ts_trace" }  # proposed
-trace_buffer = { base = 0x4000_8000, bytes = 0x0000_8000 }                              # proposed
+trace        = { base = 0x4000_6000, bytes = 0x0000_1000, registers = "chip.rdl:ts_trace" }
+trace_buffer = { base = 0x4000_8000, bytes = 0x0000_8000 }
 streamer     = { base = 0x4001_0000, bytes = 0x0000_1000, registers = "chip.rdl:ts_engine", count = 2 }
 pcie_setup   = { base = 0x5000_0000, bytes = 0x0100_0000, registers = "supplier" }
 dram_setup   = { base = 0x5100_0000, bytes = 0x0100_0000, registers = "supplier" }
