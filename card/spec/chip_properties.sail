@@ -84,3 +84,13 @@ function a_search_that_ended_never_looks_running(error_code : bits(8)) -> bool =
 $property
 function a_hung_firmware_is_replaced(mode : bits(2)) -> bool =
   first_choice(mode, false, true) != MAIN
+
+// Whatever happens after the reset, the ring keeps what it had, until the firmware turns the
+// recorder on again.
+$property
+function a_crash_does_not_erase_the_trace(r : recorder, kind : reset_kind) -> bool = {
+  let after = recorder_after_reset(r, kind);
+  kind == POWER
+  | (record_event(after).position == after.position
+     & after.position == (if r.record then r.position + 0x00000001 else r.position))
+}
