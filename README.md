@@ -11,7 +11,8 @@ planned 12nm chip has two of these search units.
 
 The next version is a PCIe card with two 32 GB DIMMs, where the SRAM holds the tiles being
 scored: see [The machine as a PCIe card](docs/card.md). [The chip's functional spec](docs/chip.md)
-and [its register manual](docs/registers.md) cover every block and register.
+and [its register manual](docs/registers.md) cover every block and register. All of it is also
+[one PDF](docs/chip-spec.pdf).
 
 ## Scoring and shapes
 

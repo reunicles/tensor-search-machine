@@ -6,6 +6,10 @@ are checked. There is no RTL yet.
 This is everything that software and firmware need to know about the chip, in files that
 programs can read. The same files describe the simulated card, the FPGA cards and the chip.
 
+**To read it from start to end, take [the spec as a PDF](chip-spec.pdf).** It is made from these files,
+with drawings, worked examples, numbered rules and a chapter for when something is stuck.
+[`card/spec/document.py`](../card/spec/document.py) builds it from [`docs/spec/spec.md`](spec/spec.md).
+
 ## The files
 
 | Part | Source | What is generated from it |

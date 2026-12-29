@@ -1,15 +1,16 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Check the card's functional spec. Needs verilator, a C compiler, z3 and Sail 0.20.3 on
-# PATH, and systemrdl-compiler, peakrdl and peakrdl-regblock from pip. Takes about 15 seconds.
+# PATH, and systemrdl-compiler, peakrdl, peakrdl-regblock and markdown from pip. Takes about 15 seconds.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 work=${1:-$(mktemp -d)}
 mkdir -p "$work"
 cd "$work"
 
-echo "1. The generated files match the SystemRDL sources"
+echo "1. The generated files and the PDF match their sources"
 "${PYTHON:-python3}" "$here/generate.py" --check
+"${PYTHON:-python3}" "$here/document.py" --check
 
 echo "2. Every rule holds for every state and command"
 for file in properties chip_properties; do
