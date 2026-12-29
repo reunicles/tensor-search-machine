@@ -185,6 +185,16 @@ def test_recorder_agrees_with_the_log():
     os.remove(path)
     assert len(ring) > 100 and ring == log[:len(ring)], next((i, a, b) for i, (a, b) in enumerate(zip(ring, log)) if a != b)
 
+def test_recorder_off_and_on():
+    """Turning it on is recorded, turning it off is not, and its own memory never is."""
+    with monitor() as card:
+        card.ask("write 0x40006000 0"); card.ask("read 0x40004000"); card.ask("write 0x40006000 3")
+        card.ask("read 0x40008000 4"); card.ask("read 0x40005000")
+        events = recorded(card.ask("trace"))
+    on = events.index("core0 w chip 0x40006000 8 0x3")
+    assert not any("0x40006000 8 0x0" in e or "0x40008" in e for e in events), events[-9:]
+    assert any("r chip 0x40005000" in e for e in events[on:]) and "0x40004000" not in events[on - 1], events[on - 2:]
+
 def test_crash_is_saved_once():
     with monitor() as card:
         assert "no crash" in card.ask("crash")
