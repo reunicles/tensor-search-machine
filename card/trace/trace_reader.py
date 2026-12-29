@@ -468,6 +468,7 @@ def unpack(ring, position):
     code = {f: {m.value: m.name for m in fields[f].get_property("encode")} for f in ("who", "kind")}
     width = fields["ticks"].width
     out, words, epoch, known = [], [], 0, position <= room     # epoch: how often ticks has started over
+    now = lost = 0                                              # lost: what the timer had before it was reset
     for i in range(max(0, position - room), position):
         raw = ring[i % room * size:i % room * size + size]
         value, event = int.from_bytes(raw[:8], "little"), int.from_bytes(raw[8:], "little")
@@ -480,8 +481,11 @@ def unpack(ring, position):
                 out = [(time + (((value >> width) - part["address"]) << width), line) for time, line in out]
                 known = True
             epoch = value >> width
+            if value + lost < now:                              # a reset. The log goes on from where it was
+                lost = now
+                out.append((now, None))
             continue
-        now = (epoch << width) + part["ticks"]
+        now = lost + (epoch << width) + part["ticks"]
         address, size_text = part["address"], 8 if part["wide"] else 4
         note = names.chip.get(address & ~7)
         if kind == "write" and note and note.plain == "trace.note":
@@ -509,7 +513,8 @@ def unpack(ring, position):
     head = ["# tensor-search trace 1", f"# source trace recorder, {WITHOUT_SLOW}"]
     if position > room:
         head.append(f"# {position - room} older entries are gone")
-    return head + [f"{time * 10} {line}" for time, line in out]
+    restart = "# the timer started again at 0. The time between is not known"
+    return head + [f"{time * 10} {line}" if line else restart for time, line in out]
 
 
 def main():
