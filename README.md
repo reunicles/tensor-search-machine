@@ -209,7 +209,6 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 | `driver/`, `lib/` | The Linux driver and the host library for the card |
 | `firmware/` | The [card's own programs](firmware/README.md): boot ROM, main firmware and lab monitor |
 | `sim/` | A simulated PCIe card, and the [tests of the driver, library and firmware](sim/README.md) on it |
-| `sim/` | A simulated PCIe card, and the [tests of the driver and library](sim/README.md) on it |
 | `card/trace/` | Reads a log of register accesses as named lines, and finds where two logs first differ |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
