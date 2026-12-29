@@ -630,13 +630,13 @@ What the firmware needs from the DDR5 controllers on every card, and the errors 
 
 Base 0x40006000, from [`card/chip.rdl`](../card/chip.rdl).
 
-Proposed. Records what happens to the chip's registers in a ring of its own, 32 KB in trace_buffer, so that a chip in the lab can show what a simulator shows. It writes one entry of 16 bytes for each access by a core or the host, each end of a copy, each reset and each interrupt. It never slows anything down, and records no data of items or queries.
+Records what happens to the chip's registers in a ring of its own, 32 KB in trace_buffer, so that a chip in the lab can show what a simulator shows. It writes one entry of 16 bytes for each access by a core or the host, each end of a copy, each reset and each interrupt. It never slows anything down, and records no data of items or queries.
 
-The ring and these registers keep their contents through every reset except power. At such a reset the recorder writes a last entry and stops, so that the firmware can look at what came before a crash. A read that gives the same as the last thing that core did is left out, so waiting does not fill the ring.
+The ring and these registers keep their contents through every reset except power. When the chip resets, the recorder writes a last entry and stops, so that the firmware can look at what came before a crash. A PCIe function reset or reset_units is recorded and stops nothing. A read that gives the same as the last thing that core did is left out, so waiting does not fill the ring.
 
 | Offset | Register | Bits | Access | After a reset | Meaning |
 |---|---|---|---|---|---|
-| 0x00 | `control` | | | | What to record. |
+| 0x00 | `control` | | | | What to record. The values after a reset are those after power comes on. |
 | | `record` | 0 | read, write | 0x1 | Record. The hardware sets it to 0 when it stops |
 | | `reads` | 1 | read, write | 0x1 | Also record reads |
 | | `slow` | 2 | read, write | 0x0 | Also record the registers of the UART and the flash, which are many |

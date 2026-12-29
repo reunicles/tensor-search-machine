@@ -476,16 +476,16 @@ The DMA engine is at {{map.dma.base}} and the streamers at {{map.streamer.base}}
 
 ### Trace recorder {#block-trace}
 
-**Proposed, for review.** A simulator can write down every register access. A finished chip cannot, unless the
+A simulator can write down every register access. A finished chip cannot, unless the
 hardware for it is there. This recorder keeps the last 2,048 events in a small memory of its own.
 
-- **Size:** a boot with two searches and 33 commands made 1,624 events in the simulated card, without the UART
-  and the flash. Notes with the text of each command add 264. So 32 KB holds such a run. It is less than
-  1% of the chip's SRAM.
+- **Size:** a boot with two searches, 33 commands in all, needs 1,871 entries. That was counted in a log of the simulated
+  card. 32 KB holds 2,048, which is less than 1% of the chip's SRAM.
 - **Reading it:** a debugger reads the ring over JTAG, or the firmware prints it over the UART after a restart. The
-  driver cannot read it.
+  driver cannot read it. The [trace reader](../../card/trace/README.md) turns it into a log.
 - **After a crash:** the ring still has what happened before the watchdog reset the chip, because only the loss of
-  power clears it. The firmware turns the recorder on again once it has saved the ring.
+  power clears it, and nothing is added until the firmware turns the recorder on again
+  ([@rule:a_crash_does_not_erase_the_trace]).
 - **On the FPGA cards** the same block does the same job.
 
 It does not record single instructions. A debugger can step through those, and RISC-V's standard instruction
@@ -649,7 +649,7 @@ The first difference is in what core2 does, after 12 steps that agree.
 
 That is a real case. The second log came from firmware with a bug put in on purpose. No error was reported, only
 wrong results. The two lines show that the second unit loaded its items from 192 bytes too far on. On a finished chip, the log
-comes from the [trace recorder](#block-trace), if it is built in.
+comes from the [trace recorder](#block-trace).
 
 ## Rules {#rules}
 
