@@ -64,8 +64,8 @@ def pack(lines, names, slow=False):
 
     def add(time, who, kind, value, address=0, wide=0):
         nonlocal before
-        if time >> 24 != before >> 24:
-            entries.append((time, "chip", "clock", time, (time >> 24) - (before >> 24), 1))
+        if time >> 24 != before >> 24 or time < before:
+            entries.append((time, "chip", "clock", time, max(0, (time >> 24) - (before >> 24)), 1))
         before = time
         entries.append((time, who, kind, value, address, wide))
 
@@ -165,6 +165,11 @@ def main():
     unpacked = t.unpack(ring, position)
     assert position > 2048 and "older entries are gone" in unpacked[2]
     assert unpacked[-1] == long[-1] and int(unpacked[3].split()[0]) in {int(line.split()[0]) for line in long}
+    # After a crash the timer starts again, and the log goes on.
+    ring, position = pack(search(start_at=700000000) + ["700009000 chip reset watchdog"] + search(start_at=500), names)
+    unpacked = t.unpack(ring, position)
+    times = [int(line.split()[0]) for line in unpacked if line[0] != "#"]
+    assert times == sorted(times) and times[0] == 700000000 and any("started again" in line for line in unpacked), unpacked
     print("   the trace reader passes")
 
 
