@@ -14,6 +14,7 @@
 #include "card.h"
 #include "core.h"
 #include "faults.h"
+#include "recorder.h"
 #include "slow.h"
 #include "trace.h"
 
@@ -35,7 +36,7 @@ static struct {                      // all of it goes back to zero when the chi
   engine dma, streamer[UNITS];
   uint32_t pending[CORES], enable[CORES];
   uint64_t compare[CORES], done[UNITS], start;
-  int could_start, stopping, reset_wanted;
+  int could_start, stopping, reset_wanted, hung;
   uint32_t watchdog, clock_select, clock_request, slow_down, limits;
   double locked_at;
   int locked;
@@ -67,6 +68,7 @@ static void reset_units(void) {
 }
 
 static void reset_chip(uint32_t cause) {
+  recorder_reset(cause == TS_SYSTEM_RESET_CAUSE_POWER_MASK ? 0 : ticks(), cause);
   trace_reset(cause == TS_SYSTEM_RESET_CAUSE_POWER_MASK ? "power" :
               cause == TS_SYSTEM_RESET_CAUSE_WATCHDOG_MASK ? "watchdog" : "firmware");
   uint64_t memory = card.inner.q.memory_bytes;
@@ -167,6 +169,7 @@ static void engine_slice(engine *e, int unit) {
     trace_command(rule_slot(&card.inner.q), &card.cmd);
   }
   trace_done(unit, (uint32_t)result);
+  recorder_event(ticks(), RECORD_DONE, unit < 0 ? RECORD_DMA : RECORD_STREAMER0 + unit, 0, 0, (uint32_t)result);
   block_copy_over(&e->state, (uint32_t)result);
   memmove(e->copies, e->copies + 1, sizeof e->copies - sizeof *e->copies);
   event(unit < 0 ? 0 : 1 + unit,
@@ -413,6 +416,8 @@ static int access_register(uint64_t a, uint64_t *value, int bytes, int write) {
   if (in_block(a, TS_MAP_DMA, TS_MAP_DMA_BYTES)) return engine_access(&chip.dma, a - TS_MAP_DMA, value, write);
   if (in_block(a, TS_MAP_QUEUE, TS_MAP_QUEUE_BYTES)) return write ? queue_write(a, *value) : queue_read(a, value);
   if (in_block(a, TS_MAP_PCIE, TS_MAP_PCIE_BYTES)) return pcie_access(a, value, write);
+  if (in_block(a, TS_MAP_TRACE, TS_MAP_TRACE_BYTES) || in_block(a, TS_MAP_TRACE_BUFFER, TS_MAP_TRACE_BUFFER_BYTES))
+    return recorder_access(a, value, write);
   if (in_block(a, TS_MAP_MEMORY, TS_MAP_MEMORY_BYTES)) return memory_access(a, value, write);
   if (in_block(a, TS_MAP_STREAMER, UNITS * TS_MAP_STREAMER_BYTES))
     return engine_access(&chip.streamer[(a - TS_MAP_STREAMER) / TS_MAP_STREAMER_BYTES],
@@ -420,23 +425,38 @@ static int access_register(uint64_t a, uint64_t *value, int bytes, int write) {
   if (a == SIM_EXIT && write) exit((int)*value);
   return 0;
 }
-static const char *running = "core0";  // the core that takes its turn
+static int running;                    // the core that takes its turn
+static void log_access(int write, uint64_t a, int bytes, uint64_t value, int there) {
+  static const char *const names[] = {"core0", "core1", "core2"};
+  _Static_assert(sizeof names / sizeof *names == CORES, "a name for each core");
+  trace_access(names[running], "chip", write, a, bytes, value, !there);
+  recorder_event(ticks(), !there ? RECORD_TRAP : write ? RECORD_WRITE : RECORD_READ,
+                 RECORD_CORE0 + running, a, bytes, there ? value : (uint64_t)write);
+}
 static int bus_read(uint64_t a, uint64_t *value, int bytes) {
   int there = access_register(a, value, bytes, 0);
-  trace_access(running, "chip", 0, a, bytes, *value, !there);
+  log_access(0, a, bytes, *value, there);
   return there;
 }
 static int bus_write(uint64_t a, uint64_t value, int bytes) {
   int there = access_register(a, &value, bytes, 1);
-  trace_access(running, "chip", 1, a, bytes, value, !there);
-  if (there && a == TS_QUEUE_RESET_UNITS) trace_reset("units");
+  log_access(1, a, bytes, value, there);
+  if (there && a == TS_QUEUE_RESET_UNITS) {
+    trace_reset("units");
+    recorder_event(ticks(), RECORD_RESET, RECORD_CHIP, 0, 0, 0x200);
+  }
   return there;
 }
 static void step(int core, uint32_t instructions) {
-  static const char *const names[] = {"core0", "core1", "core2"};
-  _Static_assert(sizeof names / sizeof *names == CORES, "a name for each core");
-  running = names[core];
+  if (core == 0 && chip.hung) return;
+  running = core;
   core_step(core, instructions);
+  // A test hangs the firmware in the middle of a search: unit 0 has begun to load its SRAM.
+  if (chip.streamer[0].state.running && fault_hits(UINT32_MAX, TS_FAULT_FIRMWARE_HANG)) {
+    fprintf(stderr, "card: core 0 stops, for a test\n");
+    card.fault = TS_FAULT_NONE;
+    chip.hung = 1;
+  }
 }
 
 // ---- time ----
@@ -501,6 +521,11 @@ void inside_slice(void) {
   if (card.inner.q.busy) card.busy_ns += (now() - begin) * 1e9;
 }
 
+void inside_host_access(int write, uint64_t offset, int bytes, uint64_t value) {
+  recorder_event(ticks(), write ? RECORD_WRITE : RECORD_READ, RECORD_HOST, TS_MAP_CARD_REGISTERS + offset, bytes, value);
+}
+void inside_interrupt(void) { recorder_event(ticks(), RECORD_INTERRUPT, RECORD_CHIP, 0, 0, 0); }
+
 int inside_link_enabled(void) {
   if (chip.link_enable) card.window_bytes = 1ull << chip.log2_window;
   return chip.link_enable != 0;
@@ -512,6 +537,7 @@ void inside_reset_requested(void) {
 }
 void inside_pcie_reset(void) {
   trace_reset("function");
+  recorder_event(ticks(), RECORD_RESET, RECORD_CHIP, 0, 0, 0x100);
   block_pcie_reset(&card.inner);
   event(0, TS_EVENTS_CORE_PENDING_QUEUE_MASK);
 }

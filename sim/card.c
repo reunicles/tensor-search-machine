@@ -211,6 +211,7 @@ static int search_slice(double until) {
 void raise_interrupt(void) {
   if (card.inner.q.interrupt) {
     trace_interrupt();
+    if (card.firmware) inside_interrupt();
     vfu_irq_trigger(card.vfu, 0);
   }
   card.inner.q.interrupt = 0;
@@ -365,8 +366,10 @@ static ssize_t registers(vfu_ctx_t *vfu, char *data, size_t bytes, loff_t offset
     memcpy(data, &value, bytes);
   }
   if (offset < TS_FAULT_KIND)
+  {
     trace_access("host", "card", write, (uint64_t)offset, (int)bytes, value, 0);
-  else if (write)                    // these registers exist only here
+    if (card.firmware && !dead) inside_host_access(write, (uint64_t)offset, (int)bytes, value);
+  } else if (write)                    // these registers exist only here
     trace_remark("a test writes 0x%llx to 0x%llx, see sim/faults.h", (unsigned long long)value, (unsigned long long)offset);
   return bytes;
 }
@@ -481,7 +484,7 @@ int main(int argc, char **argv) {
   }
 
   // 1234:5453 is a stand-in. A real card needs a vendor number from PCI-SIG.
-  vfu_ctx_t *vfu = card.vfu = vfu_create_ctx(VFU_TRANS_SOCK, path, LIBVFIO_USER_FLAG_RUN_CTX_NB,
+  vfu_ctx_t *vfu = card.vfu = vfu_create_ctx(VFU_TRANS_SOCK, path, LIBVFIO_USER_FLAG_ATTACH_NB | LIBVFIO_USER_FLAG_RUN_CTX_NB,
                                              &card, VFU_DEV_TYPE_PCI);
   check(vfu != NULL, "create");
   vfu_setup_log(vfu, log_line, 4);
@@ -506,7 +509,11 @@ int main(int argc, char **argv) {
   check(!vfu_setup_device_reset_cb(vfu, reset), "reset");
   check(!vfu_realize_ctx(vfu), "realize");
   reset(vfu, 0);
-  check(!vfu_attach_ctx(vfu), "attach");
+  // The chip goes on with its start-up while it waits for the server.
+  while (vfu_attach_ctx(vfu)) {
+    check(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR, "attach");
+    if (card.firmware && inside_has_work()) inside_slice(); else usleep(500);
+  }
 
   for (;;) {
     if (!(card.firmware ? inside_has_work() : has_work())) {

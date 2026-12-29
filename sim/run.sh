@@ -10,6 +10,7 @@
 # TIMEOUT (seconds, default 900), LOG (default work/sim/log), SRAM (KB in each search
 # unit, default as the chip), PINS (start-up pins, 3 for a memory window of 256 MB),
 # TRACE (a file name; each card logs its registers and commands there, with 0 or 1 added).
+# FLASH (a file name; each card keeps its flash there, with 0 or 1 added).
 # The cards start with their boot ROM and a flash image. FIRMWARE=FILE loads that program
 # instead, and FIRMWARE= (empty) uses the plain C model, which is faster.
 set -eu
@@ -25,8 +26,9 @@ pids=
 trap 'kill $pids 2>/dev/null || true; rm -rf "$run"' EXIT
 for n in 0 1; do
   if [ -z "${FIRMWARE+set}" ]; then
-    cp "$work/flash.bin" "$run/flash$n"
-    program="--rom $work/rom.elf --flash $run/flash$n"
+    flash=${FLASH:-$run/flash}$n
+    [ -e "$flash" ] || cp "$work/flash.bin" "$flash"
+    program="--rom $work/rom.elf --flash $flash"
   else
     program=${FIRMWARE:+--firmware $FIRMWARE}
   fi

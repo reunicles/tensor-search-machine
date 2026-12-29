@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause
 """Tests of the boot ROM and the lab monitor on the simulated card, through its UART. They need
-no virtual machine. Run sim/build.sh first. A word picks the tests with that word in the name.
+no virtual machine, except the one named "crash in the server". Run sim/build.sh first. A word picks the tests with that word in the name.
 
 The lab's test runner can use Card in the same way, with a real serial port."""
 import os, pty, random, select, shutil, struct, subprocess, sys, tempfile, time, traceback
@@ -9,8 +9,10 @@ import os, pty, random, select, shutil, struct, subprocess, sys, tempfile, time,
 work = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "work", "sim", "")
 MAIN, BACKUP, MONITOR, SCRATCH = 0, 0x80000, 0x100000, 0x1ff000
 JTAG, BACKUP_MODE = 1, 2                                       # start-up pins
+CRASH = 0x1c0000
 SRAM, DRAM, WATCHDOG, RESET_CHIP = 0x80000000, 0x1000000000, 0x1000400c, 0x10004008
 good = open(work + "flash.bin", "rb").read()
+root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "")
 
 class Card:
     def __init__(self, flash=good, pins=0, typed=b"", options=()):
@@ -153,6 +155,72 @@ def test_trace():
     assert "streamer0 done 0" in events and "streamer1 done 0" in events
     sent = "".join(chr(int(e.split()[5], 16)) for e in events if e.startswith("core0 w chip 0x1000001c"))
     assert "ROM 1" in sent and "pass search" in sent and "ready:" in sent
+
+def recorded(text):
+    """The log that firmware/recorder.py makes, without the times."""
+    with tempfile.NamedTemporaryFile("w", suffix=".txt") as f:
+        f.write(text); f.flush()
+        out = subprocess.run([sys.executable, root + "firmware/recorder.py", f.name], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr
+    return [l.split(" ", 1)[1] for l in out.stdout.split("\n") if l and l[0] != "#"]
+
+def test_recorder_agrees_with_the_log():
+    """The chip's own trace has what the simulated card logged, except the UART, the flash and repeated reads."""
+    path = tempfile.mktemp()
+    with Card(typed=b"m", options=("--trace", path)) as card:
+        card.until("lab monitor"); card.until("> ")
+        card.ask("read 0x10004100"); card.ask("write 0x40003ff8 5"); card.ask("search")
+        ring = recorded(card.ask("trace"))
+    log, last = [], {}
+    for line in open(path):
+        if line[0] == "#" or line[-1] != "\n": continue       # the last one may be cut off
+        event = line.split(" again ")[0].split(" ", 1)[1].strip()
+        who, kind, *rest = event.split()
+        if kind in "rw" and (rest[1].startswith(("0x100000", "0x100030"))): continue
+        if kind in "rw":
+            again = kind == "r" and last.get(who) == event
+            last[who] = event
+            if again: continue
+        log.append(event)
+    os.remove(path)
+    assert len(ring) > 100 and ring == log[:len(ring)], next((i, a, b) for i, (a, b) in enumerate(zip(ring, log)) if a != b)
+
+def test_crash_is_saved_once():
+    with monitor() as card:
+        assert "no crash" in card.ask("crash")
+        os.write(card.uart, b"write %d 100\r" % WATCHDOG)
+        text = card.until("ready:")
+        assert "trace of the crash: saved" in text, text
+        flash = open(card.flash, "rb").read()
+        assert flash[:CRASH] == good[:CRASH] and flash[CRASH + 0x9000:] == good[CRASH + 0x9000:]
+    with monitor(flash) as card:                       # as if the power had been off
+        first = recorded(card.ask("crash"))
+        assert first[0] == "chip reset power" and first[-1] == "chip reset watchdog"
+        assert first[-2] == f"core0 r chip {WATCHDOG:#x} 4 0x64", first[-5:]
+        os.write(card.uart, b"write %d 100\r" % WATCHDOG)
+        assert "still holds an older one" in card.until("ready:")
+        flash = open(card.flash, "rb").read()
+    with monitor(flash) as card:
+        assert recorded(card.ask("crash")) == first
+        assert "erased" in card.ask("forget") and "no crash" in card.ask("crash")
+
+def test_crash_in_the_server():
+    """The firmware hangs in a search. Afterwards the flash tells how far it came."""
+    folder = tempfile.mkdtemp()
+    subprocess.run(["sh", root + "sim/run.sh", "python3", "sim/test_card.py", "firmware that hangs"], check=True,
+                   env={**os.environ, "FLASH": folder + "/flash", "LOG": folder + "/log"}, capture_output=True, timeout=300)
+    crashes = []                                       # Linux may give either card the number 0
+    for n in "01":
+        with monitor(open(folder + "/flash" + n, "rb").read()) as card: crashes.append(card.ask("crash"))
+    shutil.rmtree(folder)
+    crash, = [text for text in crashes if "no crash" not in text]
+    events = recorded(crash)
+    assert events[-1] == "chip reset watchdog"
+    command = max(i for i, e in enumerate(events) if e.startswith("dma command"))
+    after = events[command + 1:]
+    assert events[command].split()[3].startswith("02"), events[command]               # a search
+    assert any(e.startswith("core1 w chip 0x40010") for e in after), after             # unit 0 loads its SRAM
+    assert not any(e.startswith("core0 w chip 0x40003020 ") for e in after), after     # and nobody finishes
 
 def test_monitor_finds_a_good_card_good():
     with monitor() as card:

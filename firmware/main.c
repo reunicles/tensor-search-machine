@@ -7,6 +7,7 @@
 #include "../card/registers.h"
 #include "boot_rules.h"
 #include "chip.h"
+#include "recorder.h"
 #include "rules.h"
 #include "search.h"
 #include "slow.h"
@@ -37,6 +38,12 @@ static void start_up(uint64_t from) {
            (uint64_t)TS_ID_MAJOR_VALUE, (uint64_t)TS_ID_MINOR_VALUE,
            from == FROM_BACKUP ? ", from the backup copy" : from == FROM_DEBUGGER ? ", from a debugger" : "",
            cause & TS_SYSTEM_RESET_CAUSE_WATCHDOG_MASK ? ", after the watchdog" : "");
+  if (cause & (TS_SYSTEM_RESET_CAUSE_WATCHDOG_MASK | TS_SYSTEM_RESET_CAUSE_HEAT_MASK)) {
+    int saved = recorder_save(cause);
+    log_line("trace of the crash: %s", saved > 0 ? "saved in the flash" : saved ? "the flash failed" :
+             "not saved, the flash still holds an older one");
+  }
+  recorder_start();
   if (!linked) fail("PCIe");
   if (!chip_start_clocks(&khz)) fail("clocks");
   if (!chip_start_memory(&memory)) fail("memory");
@@ -76,8 +83,9 @@ static int copy(uint64_t target, uint64_t source, uint64_t bytes, uint32_t flags
 
 static int run(ts_command *c) {
   int error = copy((uint64_t)c, device_read(TS_QUEUE_ENTRY), sizeof *c, TS_ENGINE_GO_SOURCE_IS_PCIE_MASK);
-  if (!error) error = (int)rule_check_command(&card, c);
   if (error) return error;
+  recorder_note(c);
+  if ((error = (int)rule_check_command(&card, c))) return error;
   switch (c->op) {
   case TS_CMD_COPY:
     if (!c->bytes) return 0;

@@ -26,12 +26,24 @@ backup copy or the debugger. Typing `m` during the reset starts the lab monitor.
 only the UART, the pins, the flash and SRAM, so it also works when PCIe and card memory do not.
 
 **A firmware that hangs.** The main firmware has to feed the chip's watchdog. If it stops doing so
-for two seconds, the chip resets, and the ROM takes the backup copy instead.
+for two seconds, the chip resets, and the ROM takes the backup copy instead. The chip's trace
+recorder still has its last 2,048 events from before the reset. The main firmware saves them in the
+flash, so they also survive switching the server off:
+
+```
+> crash                                                      # in the lab monitor, 6 seconds
+python3 firmware/recorder.py TERMINAL > LOG                  # TERMINAL: what the serial port gave
+python3 card/trace/trace_reader.py read LOG
+```
+
+The flash holds one crash. The first one stays until you type `forget`, because later ones are often
+only its result, and a card that crashes again and again would wear out the flash. A chip that got
+too hot is treated the same way. After any other reset the recorder just starts again.
 
 **PCIe has 20 ms.** A server expects the card's PCIe link to start within 20 ms after a reset. So
 the main firmware may take at most 32 KB of flash, which are read in 10 ms, and it starts PCIe
 before anything else. Clocks and memory follow. `sim/test_boot.py` adds up the time: about 16 ms
-for a firmware of 32 KB, if every instruction takes one cycle. Today's firmware has 14 KB. If the
+for a firmware of 32 KB, if every instruction takes one cycle. Today's firmware has 16 KB. If the
 main copy is damaged past its header, the ROM has to read two copies, and that takes longer than
 20 ms.
 
@@ -62,6 +74,7 @@ core 2   search.c                                      unit 1: the other half
 | `boot_rules.h` | Which program the boot ROM takes. Compared with `card/spec/chip.sail` |
 | `slow.h`, `slow.c` | UART, SPI flash and pins, for the OpenTitan blocks that the chip plans to use |
 | `image.h`, `image.py` | How programs lie in the flash, and the tool that makes a flash image |
+| `recorder.h`, `recorder.c`, `recorder.py` | Saves and prints the chip's trace, and turns it into a log on a PC |
 | `support.h` | The three things that differ between cards: setting up the supplier's clock, PCIe and memory blocks |
 | `support_sim.c` | Those three for the simulated card |
 | `test_support.c` | A small program that checks a card's support layer. A new card has to pass it first |
@@ -110,6 +123,7 @@ FAIL sram: memory, address 81234560, wrong bits 2000000000000000
 | `copy` | The DMA engine |
 | `search` | A small search whose answer you can check by hand, see `monitor.c` |
 | `all` | All of these |
+| `trace`, `crash`, `forget` | Not tests. The last events in the chip, those of the saved crash, and erasing it |
 | `read`, `write` | Any address. A wrong one does not end the monitor |
 
 ## Run it
