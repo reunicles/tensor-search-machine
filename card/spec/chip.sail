@@ -150,6 +150,7 @@ struct recorder = {
   position : bits(32),      // entries since power came on
 }
 
+// One entry. An event that needs a clock entry before it is two of them.
 function record_event(r : recorder) -> recorder =
   if r.record then { r with position = r.position + 0x00000001 } else r
 
