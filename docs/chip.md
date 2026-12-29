@@ -21,7 +21,7 @@ with drawings, worked examples, numbered rules and a chapter for when something 
 | What the driver sees happen | [`card/spec/card.sail`](../card/spec/card.sail) | C and SystemVerilog |
 | What the firmware sees happen | [`card/spec/chip.sail`](../card/spec/chip.sail) | C |
 
-[`card/spec/check.sh`](../card/spec/check.sh) checks all of it in about 15 seconds. It proves 20
+[`card/spec/check.sh`](../card/spec/check.sh) checks all of it in about 15 seconds. It proves 21
 rules for every possible state. Four of them say that the two views fit together: whatever the
 firmware does with its registers, the driver sees what its own spec promises.
 
@@ -35,6 +35,7 @@ firmware does with its registers, the driver sees what its own spec promises.
 | DMA engine | Copies between PCIe, card memory and SRAM | PULP iDMA, behind our registers |
 | System control | Clocks, resets, watchdog, temperature, voltage | Ours, around the supplier's sensors and clock generator |
 | Events and timer | Wake a sleeping core | Ours |
+| Trace recorder | Keeps the last 2,048 register accesses for debugging, also after a crash | Ours |
 | PCIe, memory | The few things that firmware needs from PCIe and DDR5 | Ours, around the supplier's blocks |
 | UART, GPIO, SPI flash | Log, pins and firmware storage | OpenTitan |
 | I2C/I3C | DIMMs, board sensors, board controller | CHIPS Alliance |
@@ -153,7 +154,6 @@ supplier's simulation models.
 | What | Needs |
 |---|---|
 | Registers in `clock_setup`, `pcie_setup` and `dram_setup` for the chip | A supplier. Their manuals come under a confidentiality agreement, so these files cannot be in this public repository |
-| Whether the chip gets the proposed trace recorder, `ts_trace` in `card/chip.rdl` | A decision before the RTL starts |
 | Which open source core to build on | A comparison before the RTL starts |
 | Whether the boot ROM checks a signature, and how JTAG is locked | A decision before the chip is made. Both need fuses, which are not in this spec |
 | PCI vendor number and JTAG manufacturer number | PCI-SIG and JEDEC. Stand-ins are in `chip.toml` |

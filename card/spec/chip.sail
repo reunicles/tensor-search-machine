@@ -143,6 +143,21 @@ function watchdog_step(left : bits(16), held : bool) -> (bits(16), bool) =
   if left == 0x0000 | held then (left, false)
   else (left - 0x0001, left == 0x0001)
 
+// ---- The trace recorder ----
+
+struct recorder = {
+  record : bool,            // control.record
+  position : bits(32),      // entries since power came on
+}
+
+function record_event(r : recorder) -> recorder =
+  if r.record then { r with position = r.position + 0x00000001 } else r
+
+// The last entry says which reset it was. A PCIe function reset is only an event.
+function recorder_after_reset(r : recorder, kind : reset_kind) -> recorder =
+  if kind == POWER then struct { record = true, position = 0x00000000 }
+  else { record_event(r) with record = false }
+
 // Which program the boot ROM tries first. mode is GPIO 1 and 0. A firmware that hung is not
 // tried again, the backup takes its place.
 enum program = { MAIN, BACKUP, MONITOR, WAIT_FOR_DEBUGGER }

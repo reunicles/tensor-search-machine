@@ -4,11 +4,14 @@
 
 Usage: python3 card/trace/trace_reader.py read LOG [--all]
        python3 card/trace/trace_reader.py compare LOG LOG
+       python3 card/trace/trace_reader.py unpack RING POSITION > LOG
 Needs: pip install systemrdl-compiler markdown
 
 The simulated card writes such logs, and the RTL and the FPGA cards will. README.md has the
 format. Every name comes from the files that define the registers, and the numbers at the end of
 a line are sections of docs/chip-spec.pdf. --all shows every access, one to a line.
+unpack turns the memory of a chip's trace recorder into a log: RING is a file with the 32 KB of
+trace_buffer, and POSITION is what trace.position said.
 """
 import dataclasses
 import functools
@@ -29,6 +32,7 @@ RESETS = {"power", "slot", "watchdog", "firmware", "debugger", "heat", "function
 # These differ from run to run although nothing is wrong: they only follow the time.
 TIMING = {"events.core.pending", "system.watchdog", "timer.compare", "timer.time", "card.ring_tail"}
 PAGE = 4096
+WITHOUT_SLOW = "without the UART and the flash"        # a note in logs that lack them
 
 
 class BadLog(Exception):
@@ -82,6 +86,9 @@ class Names:
         self.errors = {m.value: m.name for m in document.register("ts_card", "status").get_child_by_name("error_code").get_property("encode")}
         self.engine = {m.value: m.name for m in document.register("ts_engine", "status").get_child_by_name("status").get_property("encode")}
         self.dram = next(base for base, _, block in self.regions if block == "dram")
+        self.card_base = next(base for base, _, block in self.regions if block == "card_registers")
+        self.ring_bytes = next(size for _, size, block in self.regions if block == "trace_buffer")
+        self.entry, self.causes = document.register("ts_trace_entry", "event"), document.register("system", "reset_cause")
         self.features = document.register("ts_card", "features")
 
     def add(self, table, block, start, base, node):
@@ -185,7 +192,7 @@ def read_log(path, names):
                     continue
                 events += access(names, engines, hosts, text, number, time, who, kind, words)
             elif kind == "command":
-                events.append(command(names, hosts, number, time, who, int(words[3]), bytes.fromhex(words[4])))
+                events.append(command(names, hosts, number, time, who, words[3], bytes.fromhex(words[4])))
             elif kind == "done":
                 code = int(words[3], 0)
                 result = names.engine.get(code, f"unknown error {code}")
@@ -303,7 +310,7 @@ def command(names, hosts, number, time, who, index, raw):
     if op == "COPY" and sum(flags.values()) == 1:
         way, near = ("in", "target") if flags["SOURCE_IS_PCIE"] else ("out", "source")
         far = (way, values[near], values["bytes"])
-    return Event(number, time, who, "command", f"fetches command {index}: {op} {said}", ("command", *rest),
+    return Event(number, time, who, "command", f"fetches {'a command' if index == '-' else 'command ' + str(int(index))}: {op} {said}", ("command", *rest),
                  names.sections.get(op.lower(), names.sections["commands"]), trouble=op not in ops.values(), far=far)
 
 
@@ -403,6 +410,8 @@ def compare(first, second):
     names = Names()
     logs = [read_log(path, names) for path in (first, second)]
     starts = [next((e.time for e in log if e.time is not None), 0) for log in logs]
+    if any(e.kind == "note" and WITHOUT_SLOW in e.text for log in logs for e in log):
+        logs = [[e for e in log if not (e.kind == "text" or e.name.startswith(("uart.", "spi_flash.")))] for log in logs]
     who = [w for w in dict.fromkeys(e.who for log in logs for e in log) if w]
     found, same = [], Counter()
     for one in who:
@@ -446,6 +455,63 @@ def compare(first, second):
     return 1
 
 
+# ---- The recorder of a real chip ----
+
+def unpack(ring, position):
+    """The entries of the recorder as the lines of a log, the oldest first."""
+    names = Names()
+    size = 16
+    room = len(ring) // size
+    if not ring or len(ring) % size or len(ring) != names.ring_bytes:
+        raise BadLog(f"the ring has {names.ring_bytes} bytes, not {len(ring)}")
+    fields = {f.inst_name: f for f in names.entry.fields()}
+    code = {f: {m.value: m.name for m in fields[f].get_property("encode")} for f in ("who", "kind")}
+    width = fields["ticks"].width
+    out, words, epoch, known = [], [], 0, position <= room     # epoch: how often ticks has started over
+    for i in range(max(0, position - room), position):
+        raw = ring[i % room * size:i % room * size + size]
+        value, event = int.from_bytes(raw[:8], "little"), int.from_bytes(raw[8:], "little")
+        part = {n: event >> f.low & (1 << f.width) - 1 for n, f in fields.items()}
+        who, kind = code["who"].get(part["who"]), code["kind"].get(part["kind"])
+        if who is None or kind is None:
+            raise BadLog(f"entry {i} has an unknown source or kind: {raw.hex()}")
+        if kind == "clock":
+            if not known:                                       # the oldest entries learn their time from it
+                out = [(time + (((value >> width) - part["address"]) << width), line) for time, line in out]
+                known = True
+            epoch = value >> width
+            continue
+        now = (epoch << width) + part["ticks"]
+        address, size_text = part["address"], 8 if part["wide"] else 4
+        note = names.chip.get(address & ~7)
+        if kind == "write" and note and note.plain == "trace.note":
+            place = (address - note.base) // 8 + int(note.name[-2])
+            words = words + [value] if place == len(words) else [value] if place == 0 else []
+            if len(words) == 8:
+                out.append((now, "dma command - " + b"".join(w.to_bytes(8, "little") for w in words).hex()))
+                words = []
+            continue
+        if kind in ("read", "write", "trap"):
+            letter = "w" if kind == "write" or kind == "trap" and value else "r"
+            space = "chip"
+            if who == "host":
+                space, address = "card", address - names.card_base
+            out.append((now, f"{who} {letter} {space} {address:#x} {size_text} {'trap' if kind == 'trap' else hex(value)}"))
+        elif kind == "done":
+            out.append((now, f"{who} done {value}"))
+        elif kind == "reset":
+            causes = {1 << f.low: f.inst_name for f in names.causes.fields()} | {0x100: "function", 0x200: "units"}
+            if value not in causes:
+                raise BadLog(f"entry {i} has an unknown reset {value:#x}")
+            out.append((now, f"chip reset {causes[value]}"))
+        else:
+            out.append((now, "chip interrupt"))
+    head = ["# tensor-search trace 1", f"# source trace recorder, {WITHOUT_SLOW}"]
+    if position > room:
+        head.append(f"# {position - room} older entries are gone")
+    return head + [f"{time * 10} {line}" for time, line in out]
+
+
 def main():
     everything = "--all" in sys.argv
     words = [w for w in sys.argv[1:] if w != "--all"]
@@ -455,6 +521,9 @@ def main():
             return 0
         if len(words) == 3 and words[0] == "compare":
             return compare(*words[1:])
+        if len(words) == 3 and words[0] == "unpack":
+            print("\n".join(unpack(pathlib.Path(words[1]).read_bytes(), int(words[2], 0))))
+            return 0
     except BadLog as problem:
         print(problem)
         return 2
