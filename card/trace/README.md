@@ -7,6 +7,7 @@ reads a log of register accesses and commands, and puts the spec's names on it.
 python3 card/trace/trace_reader.py read LOG              # as readable lines
 python3 card/trace/trace_reader.py read LOG --all        # the same, every access on its own line
 python3 card/trace/trace_reader.py compare LOG LOG       # the first place where two logs differ
+python3 card/trace/trace_reader.py unpack RING POSITION  # the memory of a chip's trace recorder, as a log
 ```
 
 The simulated card writes a log with `--trace FILE`. The RTL in simulation and the FPGA cards will write
@@ -59,6 +60,21 @@ Two runs are never the same to the nanosecond, so it compares only what must not
 
 It needs the same program and the same data on both sides, and the same number of search units.
 
+## From a real chip
+
+The chip has a [trace recorder](../../docs/chip-spec.pdf), Section 8.7, that keeps its last 2,048 events. A debugger or
+the firmware saves its memory `trace_buffer` to a file, and reads the number in `trace.position`:
+
+```
+python3 card/trace/trace_reader.py unpack RING POSITION > LOG
+```
+
+The log then works like any other. It lacks the UART and the flash, and `compare` leaves them out on the other
+side too. If older entries are gone, the log starts in the middle, and only `read` is of use.
+
+**No chip or RTL has the recorder yet.** This was tested with logs of the simulated card, packed the way the spec
+says. A boot with two searches needs 1,871 entries.
+
 ## The format
 
 Text, one event to a line. The simulated card stamps it with the time of the computer it runs on, which gives
@@ -80,7 +96,7 @@ A line has the time in ns, or `-`, then who did it, then what.
 | What | Then | Meaning |
 |---|---|---|
 | `r`, `w` | space, address, bytes, value | A register was read or written. The space `card` counts from the start of BAR 0, and `chip` is an address as the cores see it. The value is `trap` if the access trapped. `again 5` at the end of a read stands for five more that gave the same |
-| `command` | place in the ring, 64 bytes | A command was fetched. The bytes are in the order that they have in memory |
+| `command` | place in the ring or `-`, 64 bytes | A command was fetched. The bytes are in the order that they have in memory |
 | `done` | status | An engine has ended a copy, with its code from `status` |
 | `reset` | kind | `power`, `slot`, `watchdog`, `firmware`, `debugger`, `heat`, `function` or `units` |
 | `interrupt` | | The chip has raised an interrupt to the host |
