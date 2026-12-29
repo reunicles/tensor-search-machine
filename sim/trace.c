@@ -58,6 +58,19 @@ void trace_command(uint32_t slot, const void *command) {
   fputc('\n', file);
 }
 
+void trace_done(int unit, uint32_t status) {
+  if (!file) return;
+  start_line();
+  if (unit < 0) fprintf(file, "dma done %" PRIu32 "\n", status);
+  else fprintf(file, "streamer%d done %" PRIu32 "\n", unit, status);
+}
+
+void trace_interrupt(void) {
+  if (!file) return;
+  start_line();
+  fputs("chip interrupt\n", file);
+}
+
 void trace_reset(const char *kind) {
   if (!file) return;
   start_line();

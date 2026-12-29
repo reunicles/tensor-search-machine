@@ -141,7 +141,7 @@ def test_trace():
         os.write(card.uart, b"write %d %d\r" % (RESET_CHIP, 0x5453)); card.until("ready:")
         time.sleep(0.3)
     lines = open(path).read().split("\n"); os.remove(path)
-    line = re.compile(r"\d+ (core[012] (r|w) chip 0x[0-9a-f]+ \d (0x[0-9a-f]+|trap)( again \d+)?|chip reset \w+)")
+    line = re.compile(r"\d+ (core[012] (r|w) chip 0x[0-9a-f]+ \d (0x[0-9a-f]+|trap)( again \d+)?|chip reset \w+|(dma|streamer[01]) done 0)")
     assert lines[:2] == ["# tensor-search trace 1", "# source simulated card"] and lines[-1] == ""
     for l in lines[2:-1]: assert line.fullmatch(l), l
     events = [l.split(" ", 1)[1] for l in lines[2:-1]]
@@ -150,6 +150,7 @@ def test_trace():
     assert "core0 r chip 0x10004100 4 trap" in events
     assert "core0 w chip 0x40003ff8 8 trap" in events, [e for e in events if "trap" in e]
     assert "core1 w chip 0x40003088 8 0x1" in events and "core2 w chip 0x40003098 8 0x1" in events
+    assert "streamer0 done 0" in events and "streamer1 done 0" in events
     sent = "".join(chr(int(e.split()[5], 16)) for e in events if e.startswith("core0 w chip 0x1000001c"))
     assert "ROM 1" in sent and "pass search" in sent and "ready:" in sent
 

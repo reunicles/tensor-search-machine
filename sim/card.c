@@ -209,7 +209,10 @@ static int search_slice(double until) {
 }
 
 void raise_interrupt(void) {
-  if (card.inner.q.interrupt) vfu_irq_trigger(card.vfu, 0);
+  if (card.inner.q.interrupt) {
+    trace_interrupt();
+    vfu_irq_trigger(card.vfu, 0);
+  }
   card.inner.q.interrupt = 0;
 }
 

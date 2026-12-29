@@ -166,6 +166,7 @@ static void engine_slice(engine *e, int unit) {
     memcpy(&card.cmd, inside(whole.target, sizeof card.cmd), sizeof card.cmd);
     trace_command(rule_slot(&card.inner.q), &card.cmd);
   }
+  trace_done(unit, (uint32_t)result);
   block_copy_over(&e->state, (uint32_t)result);
   memmove(e->copies, e->copies + 1, sizeof e->copies - sizeof *e->copies);
   event(unit < 0 ? 0 : 1 + unit,
