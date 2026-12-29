@@ -168,6 +168,70 @@ addrmap ts_memory {
   reg { name = "Set the four counts and first_failed to 0"; field { sw = w; hw = r; swmod; } go[0:0] = 0; } clear @ 0x40;
 };
 
+addrmap ts_trace {
+  name = "Trace recorder";
+  desc = "Proposed. Records what happens to the chip's registers in a ring of its own, 32 KB in
+          trace_buffer, so that a chip in the lab can show what a simulator shows. It writes one
+          entry of 16 bytes for each access by a core or the host, each end of a copy, each
+          reset and each interrupt. It never slows anything down, and records no data of items
+          or queries.
+
+          The ring and these registers keep their contents through every reset except power. At
+          such a reset the recorder writes a last entry and stops, so that the firmware can look
+          at what came before a crash. A read that gives the same as the last thing that core did
+          is left out, so waiting does not fill the ring.";
+  default regwidth = 64;
+  default sw = rw;
+  default hw = r;
+  reg { name = "What to record";
+        field { hw = rw; we; desc = "Record. The hardware sets it to 0 when it stops"; } record[0:0] = 1;
+        field { desc = "Also record reads"; } reads[1:1] = 1;
+        field { desc = "Also record the registers of the UART and the flash, which are many"; } slow[2:2] = 0;
+        field { desc = "Stop at the first finish with an error, and at the first copy that fails"; } stop_on_error[3:3] = 0;
+      } control @ 0x00;
+  reg { name = "Entries written since power came on";
+        desc = "The next entry goes to this number modulo 2048. Wraps at 2^32.";
+        field { sw = r; hw = w; } count[31:0]; } position @ 0x08;
+  reg { name = "Leave a note in the trace";
+        desc = "Writing has no other effect than its entry. The firmware writes the eight words of each
+                command here after it has fetched it.";
+        field { sw = w; } word[63:0] = 0; } note[8] @ 0x40;
+};
+
+addrmap ts_trace_entry {
+  name = "One entry of the trace";
+  enum trace_kind_e {
+    read = 0 { desc = "A register was read"; };
+    write = 1 { desc = "A register was written"; };
+    trap = 2 { desc = "An access that trapped"; };
+    done = 3 { desc = "An engine ended a copy. The value is its status"; };
+    reset = 4 { desc = "A reset. The value is the bit in reset_cause, 0x100 for a PCIe function reset or 0x200 for reset_units"; };
+    interrupt = 5 { desc = "An interrupt to the host"; };
+    clock = 6 { desc = "The value is the whole time. Written first when more than 2^24 ticks have passed since the last entry"; };
+  };
+  enum trace_who_e {
+    host = 0 { desc = "Anything on the other side of PCIe"; };
+    core0 = 1 { desc = "Core 0"; };
+    core1 = 2 { desc = "The core of search unit 0"; };
+    core2 = 3 { desc = "The core of search unit 1"; };
+    debugger = 4 { desc = "The debug module"; };
+    dma = 5 { desc = "The DMA engine"; };
+    streamer0 = 6 { desc = "The streamer of search unit 0"; };
+    streamer1 = 7 { desc = "The streamer of search unit 1"; };
+    chip = 8 { desc = "The chip itself"; };
+  };
+  default regwidth = 64;
+  default sw = r;
+  default hw = w;
+  reg { name = "What was read or written, or as the kind says"; field {} value[63:0]; } value @ 0x0;
+  reg { name = "What happened";
+        field { desc = "The lower bits of the timer, in ticks of 10 ns"; } ticks[23:0];
+        field { desc = "The register, as the cores see it"; } address[54:24];
+        field { encode = trace_who_e; } who[58:55];
+        field { encode = trace_kind_e; } kind[61:59];
+        field { desc = "1 if the access had 8 bytes, 0 if it had 4"; } wide[62:62]; } event @ 0x8;
+};
+
 // ---------------------------------------------------------------------------- 32-bit blocks
 
 addrmap ts_system {
