@@ -15,6 +15,7 @@
 #include "core.h"
 #include "faults.h"
 #include "slow.h"
+#include "trace.h"
 
 enum { COPY_SLICE = 1 << 20, STREAM_SLICE = 1 << 16, UNITS = TS_CHIP_SEARCH_UNITS,
        BOARD_KHZ = 100000, SLOWEST_KHZ = 50000, FASTEST_KHZ = 1200000 };
@@ -66,6 +67,8 @@ static void reset_units(void) {
 }
 
 static void reset_chip(uint32_t cause) {
+  trace_reset(cause == TS_SYSTEM_RESET_CAUSE_POWER_MASK ? "power" :
+              cause == TS_SYSTEM_RESET_CAUSE_WATCHDOG_MASK ? "watchdog" : "firmware");
   uint64_t memory = card.inner.q.memory_bytes;
   memset(&chip, 0, sizeof chip);
   chip.since = chip.last_ms = now();
@@ -159,8 +162,10 @@ static void engine_slice(engine *e, int unit) {
   if (result < 0) return;
   // The firmware has just fetched a command: remember it, for the fault tests.
   if (unit < 0 && !result && whole.flags == TS_ENGINE_GO_SOURCE_IS_PCIE_MASK &&
-      whole.bytes == sizeof card.cmd && whole.source == card.ring_base + rule_slot(&card.inner.q) * sizeof card.cmd)
+      whole.bytes == sizeof card.cmd && whole.source == card.ring_base + rule_slot(&card.inner.q) * sizeof card.cmd) {
     memcpy(&card.cmd, inside(whole.target, sizeof card.cmd), sizeof card.cmd);
+    trace_command(rule_slot(&card.inner.q), &card.cmd);
+  }
   block_copy_over(&e->state, (uint32_t)result);
   memmove(e->copies, e->copies + 1, sizeof e->copies - sizeof *e->copies);
   event(unit < 0 ? 0 : 1 + unit,
@@ -414,8 +419,24 @@ static int access_register(uint64_t a, uint64_t *value, int bytes, int write) {
   if (a == SIM_EXIT && write) exit((int)*value);
   return 0;
 }
-static int bus_read(uint64_t a, uint64_t *value, int bytes) { return access_register(a, value, bytes, 0); }
-static int bus_write(uint64_t a, uint64_t value, int bytes) { return access_register(a, &value, bytes, 1); }
+static const char *running = "core0";  // the core that takes its turn
+static int bus_read(uint64_t a, uint64_t *value, int bytes) {
+  int there = access_register(a, value, bytes, 0);
+  trace_access(running, "chip", 0, a, bytes, *value, !there);
+  return there;
+}
+static int bus_write(uint64_t a, uint64_t value, int bytes) {
+  int there = access_register(a, &value, bytes, 1);
+  trace_access(running, "chip", 1, a, bytes, value, !there);
+  if (there && a == TS_QUEUE_RESET_UNITS) trace_reset("units");
+  return there;
+}
+static void step(int core, uint32_t instructions) {
+  static const char *const names[] = {"core0", "core1", "core2"};
+  _Static_assert(sizeof names / sizeof *names == CORES, "a name for each core");
+  running = names[core];
+  core_step(core, instructions);
+}
 
 // ---- time ----
 
@@ -468,11 +489,11 @@ int inside_has_work(void) {
 void inside_slice(void) {
   double begin = now();
   do {
-    core_step(0, 2000);
+    step(0, 2000);
     if (held()) continue;
     engine_slice(&chip.dma, -1);
     for (int u = 0; u < UNITS; u++) {
-      core_step(1 + u, 1000);
+      step(1 + u, 1000);
       engine_slice(&chip.streamer[u], u);
     }
   } while (inside_has_work() && now() < begin + 1e-3);
@@ -489,6 +510,7 @@ void inside_reset_requested(void) {
   event(0, TS_EVENTS_CORE_PENDING_QUEUE_MASK);
 }
 void inside_pcie_reset(void) {
+  trace_reset("function");
   block_pcie_reset(&card.inner);
   event(0, TS_EVENTS_CORE_PENDING_QUEUE_MASK);
 }

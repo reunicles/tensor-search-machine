@@ -131,6 +131,28 @@ def test_registers_have_one_size():
         assert "10004000: 10" in card.ask("read 0x10004000")
         assert "FAIL" in card.ask("read 0x10004004 200")    # past the last one
 
+def test_trace():
+    """The log has a boot, a wrong address and a reset, in the format of trace.h."""
+    import re
+    path = tempfile.mktemp()
+    with Card(typed=b"m", options=("--trace", path)) as card:
+        card.until("lab monitor"); card.until("> ")
+        card.ask("read 0x10004100"); card.ask("write 0x40003ff8 5"); card.ask("search")
+        os.write(card.uart, b"write %d %d\r" % (RESET_CHIP, 0x5453)); card.until("ready:")
+        time.sleep(0.3)
+    lines = open(path).read().split("\n"); os.remove(path)
+    line = re.compile(r"\d+ (core[012] (r|w) chip 0x[0-9a-f]+ \d (0x[0-9a-f]+|trap)( again \d+)?|chip reset \w+)")
+    assert lines[:2] == ["# tensor-search trace 1", "# source simulated card"] and lines[-1] == ""
+    for l in lines[2:-1]: assert line.fullmatch(l), l
+    events = [l.split(" ", 1)[1] for l in lines[2:-1]]
+    times = [int(l.split()[0]) for l in lines[2:-1]]
+    assert times == sorted(times) and events[0] == "chip reset power" and "chip reset firmware" in events
+    assert "core0 r chip 0x10004100 4 trap" in events
+    assert "core0 w chip 0x40003ff8 8 trap" in events, [e for e in events if "trap" in e]
+    assert "core1 w chip 0x40003088 8 0x1" in events and "core2 w chip 0x40003098 8 0x1" in events
+    sent = "".join(chr(int(e.split()[5], 16)) for e in events if e.startswith("core0 w chip 0x1000001c"))
+    assert "ROM 1" in sent and "pass search" in sent and "ready:" in sent
+
 def test_monitor_finds_a_good_card_good():
     with monitor() as card:
         text = card.ask("all")

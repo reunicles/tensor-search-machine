@@ -54,7 +54,7 @@ struct machine : simif_t {
       if (write) bus.memory_written();
       return true;
     }
-    if (a >= TS_MAP_SRAM || (n != 4 && n != 8) || a % n) return false;
+    if (n > 8) return false;             // the device functions refuse other wrong sizes
     uint64_t value = 0;
     if (write) { memcpy(&value, bytes, n); return bus.device_write(a, value, (int)n); }
     if (!bus.device_read(a, &value, (int)n)) return false;

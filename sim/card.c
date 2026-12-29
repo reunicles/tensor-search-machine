@@ -7,6 +7,7 @@
 //
 //   card --socket PATH [--rom FILE --flash FILE | --firmware FILE] [--uart PATH] [--memory MB]
 //        [--window MB] [--sram KB] [--boot-ms N] [--pins N] [--bus FILE] [--stuck ADDRESS:BIT]
+//        [--trace FILE]
 //
 // What it does with commands and errors follows card/spec/card.sail, through rules.h.
 //
@@ -21,7 +22,8 @@
 //
 // Without --socket there is no PCIe, only the cores. --uart is a terminal or serial port. The
 // log goes to stderr without it. --pins sets the levels of the input pins, and --stuck makes
-// one bit of card memory or SRAM always read as 0.
+// one bit of card memory or SRAM always read as 0. --trace writes a log of all register accesses,
+// commands and resets, see trace.h.
 //
 // Cards started with the same --bus file can reach one another, as devices on one PCIe bus do.
 //
@@ -41,6 +43,7 @@
 #include "card.h"
 #include "faults.h"
 #include "slow.h"
+#include "trace.h"
 
 enum { MAX_K = 128, MAX_REGIONS = 256, MAX_PEERS = 8, REGISTER_BYTES = 4096, COPY_SLICE = 1 << 20 };
 
@@ -230,8 +233,10 @@ static void run_slice(void) {
     if (!pcie(card.ring_base + rule_slot(&card.inner.q) * sizeof card.cmd, &card.cmd,
               sizeof card.cmd, 0))
       rule_fetch_failed(&card.inner.q);
-    else
+    else {
+      trace_command(rule_slot(&card.inner.q), &card.cmd);
       rule_start_command(&card.inner.q, &card.cmd);
+    }
     card.start_at = begin + card.delay_us * 1e-6;
     at.query = 0;
     at.query_row = 0;
@@ -326,6 +331,7 @@ static void write_register(uint32_t offset, uint64_t value, size_t bytes) {
     } else if (r & TS_CONTROL_RESET_UNITS_MASK && card.fault != TS_FAULT_STUCK) {
       end_hang();
       rule_reset_units(&card.inner.q);
+      trace_reset("units");
       raise_interrupt();
     }
     return;
@@ -346,14 +352,19 @@ static ssize_t registers(vfu_ctx_t *vfu, char *data, size_t bytes, loff_t offset
   }
   if (!card.firmware) card.inner.q.ready = now() >= ready_at;
   int dead = card.fault == TS_FAULT_DEAD && offset < TS_FAULT_KIND;
+  uint64_t value = 0;
   if (write) {
-    uint64_t value = 0;
     memcpy(&value, data, bytes);
     if (!dead) write_register(offset, value, bytes);
   } else {
-    uint64_t value = dead ? ~0ull : read_register(offset & ~7u);
-    memcpy(data, (char *)&value + (offset & 7), bytes);
+    uint64_t whole = dead ? ~0ull : read_register(offset & ~7u);
+    memcpy(&value, (char *)&whole + (offset & 7), bytes);
+    memcpy(data, &value, bytes);
   }
+  if (offset < TS_FAULT_KIND)
+    trace_access("host", "card", write, (uint64_t)offset, (int)bytes, value, 0);
+  else if (write)                    // these registers exist only here
+    trace_remark("a test writes 0x%llx to 0x%llx, see sim/faults.h", (unsigned long long)value, (unsigned long long)offset);
   return bytes;
 }
 
@@ -368,7 +379,7 @@ static ssize_t window(vfu_ctx_t *vfu, char *data, size_t bytes, loff_t offset, b
 
 static int reset(vfu_ctx_t *vfu, vfu_reset_type_t type) {
   (void)vfu; (void)type;
-  if (!card.firmware) rule_function_reset(&card.inner.q);
+  if (!card.firmware) { trace_reset("function"); rule_function_reset(&card.inner.q); }
   card.ring_base = card.busy_ns = 0;
   card.fault = 0;
   card.lost_base = card.lost_bytes = card.delay_us = 0;
@@ -416,6 +427,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--firmware") || !strcmp(argv[i], "--rom")) inside.program = argv[i + 1];
     else if (!strcmp(argv[i], "--flash")) flash = argv[i + 1];
     else if (!strcmp(argv[i], "--uart")) uart = argv[i + 1];
+    else if (!strcmp(argv[i], "--trace")) check(trace_open(argv[i + 1]), "trace");
     else if (!strcmp(argv[i], "--pins")) pins = (uint32_t)strtoul(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "--stuck")) {
       char *end;
@@ -448,7 +460,7 @@ int main(int argc, char **argv) {
     inside_start(&inside);
     // The server finds the card once the firmware has set the window and let the link start.
     while (!path || !inside_link_enabled())
-      if (inside_has_work()) inside_slice(); else usleep(500);
+      if (inside_has_work()) inside_slice(); else trace_flush(), usleep(500);
   }
 
   if (bus_file) {
@@ -495,6 +507,7 @@ int main(int argc, char **argv) {
 
   for (;;) {
     if (!(card.firmware ? inside_has_work() : has_work())) {
+      trace_flush();
       struct pollfd p = {vfu_get_poll_fd(vfu), POLLIN, 0};
       poll(&p, 1, !card.inner.q.ready || card.inner.q.busy || rule_can_start(&card.inner.q) ? 1 : 100);
     }

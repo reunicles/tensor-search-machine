@@ -16,6 +16,7 @@ done
 cc $warn -std=gnu11 -I"$vfio/include" -c sim/card.c -o "$work/card.o"
 cc $warn -std=gnu11 -I"$vfio/include" -c sim/inside.c -o "$work/inside.o"
 cc $warn -std=gnu11 -c sim/slow.c -o "$work/slow.o"
+cc $warn -std=gnu11 -c sim/trace.c -o "$work/trace.o"
 pids=
 for f in spike/tsearch_ext.cc sim/core.cc; do
   o=$work/$(basename "$f" .cc).o
@@ -25,7 +26,7 @@ for f in spike/tsearch_ext.cc sim/core.cc; do
   pids="$pids $!"
 done
 for p in $pids; do wait "$p"; done
-c++ "$work/card.o" "$work/inside.o" "$work/slow.o" "$work/core.o" "$work/tsearch_ext.o" -o "$work/card" "$@" \
+c++ "$work/card.o" "$work/inside.o" "$work/slow.o" "$work/trace.o" "$work/core.o" "$work/tsearch_ext.o" -o "$work/card" "$@" \
   -L"$vfio/build/lib" -lvfio-user -Wl,-rpath,"$vfio/build/lib" -ldl -lpthread
 
 # The card's programs: boot ROM, main firmware, lab monitor, and the test of the support layer.

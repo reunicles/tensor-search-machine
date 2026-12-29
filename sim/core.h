@@ -9,7 +9,7 @@ extern "C" {
 enum { CORES = 3 };              // core 0, and one in each search unit
 enum { CORE_EVENT = 1, CORE_TIMER = 2 };
 
-// What the cores see. device_*() handle every other address, of `bytes` 4 or 8.
+// What the cores see. device_*() handle every other address, of `bytes` 1 to 8.
 typedef struct {
   char *memory; uint64_t memory_bytes;   // card memory, at TS_MAP_DRAM
   char *sram; uint64_t sram_bytes;       // at TS_MAP_SRAM
