@@ -78,7 +78,8 @@ class Document:
         self.blocks = inner.load_blocks(CARD, self.chip)
         self.maps = {"ts_card": load("registers.rdl", "ts_card"),
                      "ts_command": load("commands.rdl", "ts_command"),
-                     "ts_segment": load("commands.rdl", "ts_segment")}
+                     "ts_segment": load("commands.rdl", "ts_segment"),
+                     "ts_trace_entry": load("chip.rdl", "ts_trace_entry")}
         for name, _, node in self.blocks:
             if node is not None:
                 self.maps.setdefault(node.inst_name if name in ("dma", "streamer") else name, node)
@@ -307,7 +308,8 @@ class Document:
                 "clock_setup": "Supplier's clock registers", "pcie_setup": "Supplier's PCIe registers",
                 "dram_setup": "Supplier's DDR5 registers", "uart": "UART", "gpio": "Pins", "i3c": "I2C and I3C",
                 "spi_flash": "SPI flash", "card_registers": "Registers the driver sees", "dma": "DMA engine",
-                "streamer": "Streamer"}
+                "streamer": "Streamer",
+                "trace_buffer": "The recorder's entries"}
         rows = []
         for name, block, node in self.blocks:
             copies = f", one for each of {block['count']} units" if "count" in block else ""
@@ -533,6 +535,7 @@ class Document:
         # A short table stays on one page
         body = re.sub(r'<table(?: class="([^"]*)")?>(.*?)</table>', lambda m: f'<table class="{m[1] or ""}'
                       f'{" keep" if m[2].count("<tr") <= 9 else ""}">{m[2]}</table>', body, flags=re.S)
+        body = re.sub(r'href="(\.\./[^"#]*)', lambda m: 'href="' + WEB + str((TEXT.parent / m[1]).resolve().relative_to(ROOT)), body)
         self.sections, self.contents = sections, contents
 
         page = lambda a: str((pages or {}).get(a, ""))

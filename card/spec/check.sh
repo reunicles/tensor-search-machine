@@ -47,4 +47,6 @@ for block in $blocks; do
   verilator --lint-only -Wno-fatal -Wno-lint -Wno-MULTIDRIVEN --top-module "$block" "registers_$block/"*_pkg.sv "registers_$block/$block.sv"
 done
 echo "   $(echo "$blocks" | wc -w) blocks"
+echo "6. The trace reader names what a log contains, and finds a difference"
+"${PYTHON:-python3}" "$here/../trace/test_trace.py"
 echo "All checks passed"

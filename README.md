@@ -206,6 +206,7 @@ simulator is slow. `./run.sh my_program.c` runs your own program.
 | `tests/` | Instruction tests, and twelve searches of mixed shapes checked against plain C |
 | `api/` | The host interface, with a plain C version to test programs without a card |
 | `card/` | The card's registers, commands and rules, with a timing model and checks of the DMA engine, the DDR5 speed and a trial chip layout |
+| `card/trace/` | Reads a log of register accesses as named lines, and finds where two logs first differ |
 | `spike/` | A second, separate implementation for the Spike simulator, to cross-check the first |
 
 ### Results so far

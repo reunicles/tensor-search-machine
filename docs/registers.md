@@ -22,6 +22,8 @@ Addresses are the ones that the chip's own cores use. The driver sees only the
 | 0x0040003000 | `queue` | 4 KB | [Command queue](#command-queue) |
 | 0x0040004000 | `pcie` | 4 KB | [PCIe](#pcie) |
 | 0x0040005000 | `memory` | 4 KB | [Memory](#memory) |
+| 0x0040006000 | `trace` | 4 KB | [Trace recorder](#trace-recorder) |
+| 0x0040008000 | `trace_buffer` | 32 KB | What the trace recorder has written |
 | 0x0040010000 | `streamer` | 4 KB, one for each of 2 units | [Same registers as the DMA engine](#dma-engine-and-streamers) |
 | 0x0050000000 | `pcie_setup` | 16 MB | The PCIe block's own registers, from its supplier |
 | 0x0051000000 | `dram_setup` | 16 MB | The DDR5 blocks' own registers, from their supplier |
@@ -623,3 +625,21 @@ What the firmware needs from the DDR5 controllers on every card, and the errors 
 | 0x30 | `sram_failed` | 31:0 | read |  | SRAM errors that could not be corrected. |
 | 0x38 | `first_failed` | 63:0 | read |  | Address of the first error that could not be corrected. 0 if there was none. |
 | 0x40 | `clear` | 0 | write | 0x0 | Set the four counts and first_failed to 0. |
+
+## Trace recorder
+
+Base 0x40006000, from [`card/chip.rdl`](../card/chip.rdl).
+
+Proposed. Records what happens to the chip's registers in a ring of its own, 32 KB in trace_buffer, so that a chip in the lab can show what a simulator shows. It writes one entry of 16 bytes for each access by a core or the host, each end of a copy, each reset and each interrupt. It never slows anything down, and records no data of items or queries.
+
+The ring and these registers keep their contents through every reset except power. At such a reset the recorder writes a last entry and stops, so that the firmware can look at what came before a crash. A read that gives the same as the last thing that core did is left out, so waiting does not fill the ring.
+
+| Offset | Register | Bits | Access | After a reset | Meaning |
+|---|---|---|---|---|---|
+| 0x00 | `control` | | | | What to record. |
+| | `record` | 0 | read, write | 0x1 | Record. The hardware sets it to 0 when it stops |
+| | `reads` | 1 | read, write | 0x1 | Also record reads |
+| | `slow` | 2 | read, write | 0x0 | Also record the registers of the UART and the flash, which are many |
+| | `stop_on_error` | 3 | read, write | 0x0 | Stop at the first finish with an error, and at the first copy that fails |
+| 0x08 | `position` | 31:0 | read |  | Entries written since power came on. The next entry goes to this number modulo 2048. Wraps at 2^32. |
+| 0x40 + 8 x i, i up to 7 | `note` | 63:0 | write | 0x0 | Leave a note in the trace. Writing has no other effect than its entry. The firmware writes the eight words of each command here after it has fetched it. |

@@ -153,6 +153,7 @@ supplier's simulation models.
 | What | Needs |
 |---|---|
 | Registers in `clock_setup`, `pcie_setup` and `dram_setup` for the chip | A supplier. Their manuals come under a confidentiality agreement, so these files cannot be in this public repository |
+| Whether the chip gets the proposed trace recorder, `ts_trace` in `card/chip.rdl` | A decision before the RTL starts |
 | Which open source core to build on | A comparison before the RTL starts |
 | Whether the boot ROM checks a signature, and how JTAG is locked | A decision before the chip is made. Both need fuses, which are not in this spec |
 | PCI vendor number and JTAG manufacturer number | PCI-SIG and JEDEC. Stand-ins are in `chip.toml` |

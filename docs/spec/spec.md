@@ -224,14 +224,14 @@ IDLE again.
 
 :::layout ts_command "One command, 64 bytes"
 
-### COPY
+### COPY {#copy}
 
 Copies `bytes` bytes from `source` to `target`. Each side is an address in card memory, unless its
 flag says that it is a PCIe address. PCIe addresses can be in host memory or in another device, such
 as a GPU. The side in card memory is checked and can never lie outside it
 ([@rule:copy_stays_in_card_memory]). A copy of 0 bytes is allowed and does nothing.
 
-### SEARCH
+### SEARCH {#search}
 
 Scores every item of its segments against each query, and writes the k best.
 
@@ -250,7 +250,7 @@ to when the search gets there. No entry of a list that passed can lie outside ca
 **Results** for n queries are n × k ids (i64), followed by n × k scores (FP32), with the best first.
 Unused places have id -1 and the score minus infinity.
 
-### SIGNAL
+### SIGNAL {#signal}
 
 Writes the 64-bit number in `source` to the PCIe address in `target`, and raises an interrupt if the
 driver has turned it on. All earlier commands have finished by then, so this is how a program learns
@@ -474,6 +474,29 @@ The DMA engine is at {{map.dma.base}} and the streamers at {{map.streamer.base}}
 
 :::registers memory
 
+### Trace recorder {#block-trace}
+
+**Proposed, for review.** A simulator can write down every register access. A finished chip cannot, unless the
+hardware for it is there. This recorder keeps the last 2,048 events in a small memory of its own.
+
+- **Size:** a boot with two searches and 33 commands made 1,624 events in the simulated card, without the UART
+  and the flash. Notes with the text of each command add 264. So 32 KB holds such a run. It is less than
+  1% of the chip's SRAM.
+- **Reading it:** a debugger reads the ring over JTAG, or the firmware prints it over the UART after a restart. The
+  driver cannot read it.
+- **After a crash:** the ring still has what happened before the watchdog reset the chip, because only the loss of
+  power clears it. The firmware turns the recorder on again once it has saved the ring.
+- **On the FPGA cards** the same block does the same job.
+
+It does not record single instructions. A debugger can step through those, and RISC-V's standard instruction
+trace would need much more memory or extra pins.
+
+:::registers trace
+
+Each entry has 16 bytes:
+
+:::registers ts_trace_entry
+
 ### System control {#block-system}
 
 :::registers system
@@ -604,8 +627,29 @@ chip. So a wrong result has a last step where it was still right.
 - Go down one step at a time. The first step that differs has the fault, or shows it.
 - An instruction can be checked alone: the Sail and Spike simulators must agree on every bit.
 
-A **trace reader** is being built for this. It turns a log of register accesses and commands into named
-lines that point to this document, and finds the first place where two logs differ.
+The [trace reader](../../card/trace/README.md) does the comparing. The simulated card can write a log of every register
+access and command, and so will the RTL and the FPGA cards. The reader turns a log into lines like these, with the
+section of this document at the end:
+
+```
+11671.557 ms    core2     writes queue.search[1].done: done 1 (no error)  [8.3]
+11671.563 ms !! core0     reads queue.search[0].done: done 4 (card_memory)  [8.3]
+11671.571 ms    core0     prints "command 2 failed with error 3"  [8.10]
+11671.633 ms !! core0     writes queue.finish: error 3 (card_memory)  [8.3]
+```
+
+Given two logs, it prints the first step where they differ:
+
+```
+The first difference is in what core2 does, after 12 steps that agree.
+
+  first   starts a copy on streamer[1]: 62,208 bytes, card memory 0xfa00 to sram[1]+0xcc200  [8.4]
+  second  starts a copy on streamer[1]: 62,208 bytes, card memory 0xfac0 to sram[1]+0xcc200  [8.4]
+```
+
+That is a real case. The second log came from firmware with a bug put in on purpose. No error was reported, only
+wrong results. The two lines show that the second unit loaded its items from 192 bytes too far on. On a finished chip, the log
+comes from the [trace recorder](#block-trace), if it is built in.
 
 ## Rules {#rules}
 
