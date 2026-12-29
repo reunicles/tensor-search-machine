@@ -72,6 +72,8 @@ python3 card/trace/trace_reader.py unpack RING POSITION > LOG
 The log then works like any other. It lacks the UART and the flash, and `compare` leaves them out on the other
 side too. If older entries are gone, the log starts in the middle, and only `read` is of use.
 
+After a crash the timer starts again at 0. The log then goes on from the last time before it, with a note.
+
 **No chip or RTL has the recorder yet.** This was tested with logs of the simulated card, packed the way the spec
 says. A boot with two searches needs 1,871 entries.
 

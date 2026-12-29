@@ -179,7 +179,11 @@ addrmap ts_trace {
           The ring and these registers keep their contents through every reset except power. When
           the chip resets, the recorder writes a last entry and stops, so that the firmware can
           look at what came before a crash. A PCIe function reset or reset_units is recorded and
-          stops nothing. A read that gives the same as the last thing that core did
+          stops nothing.
+
+          The write that turns the recorder on is recorded, with a clock entry before it. The one
+          that turns it off is not. Accesses to trace_buffer never are, so that a debugger can
+          read the ring without filling it. A read that gives the same as the last thing that core did
           is left out, so waiting does not fill the ring.";
   default regwidth = 64;
   default sw = rw;
@@ -209,7 +213,7 @@ addrmap ts_trace_entry {
     done = 3 { desc = "An engine ended a copy. The value is its status"; };
     reset = 4 { desc = "A reset. The value is the bit in reset_cause, 0x100 for a PCIe function reset or 0x200 for reset_units"; };
     interrupt = 5 { desc = "An interrupt to the host"; };
-    clock = 6 { desc = "Comes before an entry whose time differs from the last one in more than ticks can show. The value is the whole time, and address how many times ticks started over since the last entry"; };
+    clock = 6 { desc = "Comes before an entry whose time differs from the last one in more than ticks can show. The value is the whole time, and address how many times ticks started over since the last entry, or 0 if the timer itself was reset or the recorder was off"; };
   };
   enum trace_who_e {
     host = 0 { desc = "Anything on the other side of PCIe"; };
