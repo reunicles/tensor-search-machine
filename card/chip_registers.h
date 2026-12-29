@@ -1561,4 +1561,19 @@
 #define TS_MEMORY_CLEAR_GO_SHIFT                     0
 #define TS_MEMORY_CLEAR_GO_MASK                      0x1ull
 
+// ---- Trace recorder ----
+#define TS_TRACE_CONTROL                             (TS_MAP_TRACE + 0x00)
+#define TS_TRACE_CONTROL_RECORD_SHIFT                0
+#define TS_TRACE_CONTROL_RECORD_MASK                 0x1ull
+#define TS_TRACE_CONTROL_READS_SHIFT                 1
+#define TS_TRACE_CONTROL_READS_MASK                  0x2ull
+#define TS_TRACE_CONTROL_SLOW_SHIFT                  2
+#define TS_TRACE_CONTROL_SLOW_MASK                   0x4ull
+#define TS_TRACE_CONTROL_STOP_ON_ERROR_SHIFT         3
+#define TS_TRACE_CONTROL_STOP_ON_ERROR_MASK          0x8ull
+#define TS_TRACE_POSITION                            (TS_MAP_TRACE + 0x08)
+#define TS_TRACE_POSITION_COUNT_SHIFT                0
+#define TS_TRACE_POSITION_COUNT_MASK                 0xffffffffull
+#define TS_TRACE_NOTE(i)                             (TS_MAP_TRACE + 0x40 + (i) * 0x8)
+
 #endif

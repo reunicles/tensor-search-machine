@@ -193,7 +193,7 @@ def registers_page(blocks):
             what = f"[{title}](#{anchor})"
         else:
             what = {"debug": "RISC-V debug module, only while a debugger holds a core",
-                    "boot_rom": "The boot ROM", "sram": "SRAM of the search units", "dram": "Card memory",
+                    "boot_rom": "The boot ROM", "trace_buffer": "What the trace recorder has written", "sram": "SRAM of the search units", "dram": "Card memory",
                     "clock_setup": "The clock generator's own registers, from its supplier",
                     "pcie_setup": "The PCIe block's own registers, from its supplier",
                     "dram_setup": "The DDR5 blocks' own registers, from their supplier"}[name]
