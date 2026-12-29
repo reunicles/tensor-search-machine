@@ -6,6 +6,10 @@ are checked. There is no RTL yet.
 This is everything that software and firmware need to know about the chip, in files that
 programs can read. The same files describe the simulated card, the FPGA cards and the chip.
 
+**To read it from start to end, take [the spec as a PDF](chip-spec.pdf).** It is made from these files,
+with drawings, worked examples, numbered rules and a chapter for when something is stuck.
+[`card/spec/document.py`](../card/spec/document.py) builds it from [`docs/spec/spec.md`](spec/spec.md).
+
 ## The files
 
 | Part | Source | What is generated from it |
@@ -51,7 +55,7 @@ firmware does with its registers, the driver sees what its own spec promises.
 ## Start-up
 
 1. The board's 100 MHz oscillator runs core 0, the flash, the UART and system control. The boot
-   ROM copies a program of at most 32 KB from flash to SRAM, checks it and starts it. The
+   ROM copies a program from flash to SRAM, checks it and starts it. The
    start-up pins or a watchdog reset can select the backup copy.
 2. The program sets the size of the memory window, then `link_enable`. PCIe comes first because
    the server does not wait, and it needs no clock from our clock generator.
@@ -65,9 +69,20 @@ firmware does with its registers, the driver sees what its own spec promises.
 
 **The link must start within 20 ms after a reset,** and answer the server's first questions
 within 100 ms. This holds for every reset of the slot, not only at power-on. The PCIe block
-answers those questions by itself, before the card is `ready`. The 32 KB limit (proposed) comes
-from this: over one data line at 25 MHz, 32 KB takes about 10 ms. The rest of the 20 ms is for
-the check and for settings that the supplier's PCIe block may need.
+answers those questions by itself, before the card is `ready`. So a
+program that starts PCIe may take at most 32 KB of flash (proposed). The tool that makes the flash
+image checks this. The ROM accepts up to 256 KB, for programs that need no PCIe, such as the lab
+monitor.
+
+With 32 KB, `link_enable` is set after about 16 ms, if the core runs one instruction per cycle.
+10.5 ms of that is the flash, over one data line at 25 MHz. The real core will be slower, so
+there is little room. Reading over two data lines would give more. Until `link_enable` is set,
+the log stays within the 32 characters that the UART can queue, because waiting for it costs
+87 microseconds a character.
+
+**One case is too slow:** if the main copy is damaged, the ROM notices only after reading it, and
+the backup then starts the link after more than 21 ms. Servers may wait longer than the limit,
+but this is not verified on any server.
 
 ## Running a command
 
@@ -75,8 +90,8 @@ the check and for settings that the supplier's PCIe block may need.
    its own to run.
 2. The DMA engine fetches the 64 bytes at `entry`. The firmware checks them with the rules in
    `card.sail`.
-3. It runs the command. For a search, it writes `go` of both units, each for its half of the
-   items, and waits until both have written `done`. Then it joins their two result lists.
+3. It runs the command. For a search, it writes `go` of both units. They take turns at
+   the items, up to 1,024 at a time, so that both have about the same work. Core 0 waits until both have written `done`. Then it joins their two result lists.
 4. It writes `finish`, with 0 or the error.
 
 If the driver resets the units meanwhile, the firmware writes `reset_units`, waits until it reads
@@ -86,6 +101,9 @@ driver has seen the error.
 **Copies can wait in line.** Each engine takes two more copies while one runs, so the next tile
 loads while this one is scored. A later copy may read before an earlier one has written. The
 firmware waits for `finished` where the order matters.
+
+**Count the copies to find errors.** The next `go` clears the status of a copy that failed.
+Firmware that queues copies compares `finished` with the number it has started.
 
 **Sleeping loses nothing.** The firmware sleeps with `wfi`, clears `pending`, then looks again at
 what it waits for. Something that happens in between stays pending and ends the next sleep at
@@ -135,6 +153,7 @@ supplier's simulation models.
 | What | Needs |
 |---|---|
 | Registers in `clock_setup`, `pcie_setup` and `dram_setup` for the chip | A supplier. Their manuals come under a confidentiality agreement, so these files cannot be in this public repository |
+| Whether the chip gets the proposed trace recorder, `ts_trace` in `card/chip.rdl` | A decision before the RTL starts |
 | Which open source core to build on | A comparison before the RTL starts |
 | Whether the boot ROM checks a signature, and how JTAG is locked | A decision before the chip is made. Both need fuses, which are not in this spec |
 | PCI vendor number and JTAG manufacturer number | PCI-SIG and JEDEC. Stand-ins are in `chip.toml` |

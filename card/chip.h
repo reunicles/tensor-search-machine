@@ -39,6 +39,10 @@
 #define TS_MAP_PCIE_BYTES            0x0000001000ull
 #define TS_MAP_MEMORY                0x0040005000ull
 #define TS_MAP_MEMORY_BYTES          0x0000001000ull
+#define TS_MAP_TRACE                 0x0040006000ull
+#define TS_MAP_TRACE_BYTES           0x0000001000ull
+#define TS_MAP_TRACE_BUFFER          0x0040008000ull
+#define TS_MAP_TRACE_BUFFER_BYTES    0x0000008000ull
 #define TS_MAP_STREAMER              0x0040010000ull
 #define TS_MAP_STREAMER_BYTES        0x0000001000ull
 #define TS_MAP_PCIE_SETUP            0x0050000000ull
