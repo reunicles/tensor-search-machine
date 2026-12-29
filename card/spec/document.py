@@ -534,7 +534,7 @@ class Document:
                 raise Problem(f"a link to #{target}, which does not exist")
         # A short table stays on one page
         body = re.sub(r'<table(?: class="([^"]*)")?>(.*?)</table>', lambda m: f'<table class="{m[1] or ""}'
-                      f'{" keep" if m[2].count("<tr") <= 9 else ""}">{m[2]}</table>', body, flags=re.S)
+                      f'{" keep" if m[2].count("<tr") <= 13 else ""}">{m[2]}</table>', body, flags=re.S)
         body = re.sub(r'href="(\.\./[^"#]*)', lambda m: 'href="' + WEB + str((TEXT.parent / m[1]).resolve().relative_to(ROOT)), body)
         self.sections, self.contents = sections, contents
 
