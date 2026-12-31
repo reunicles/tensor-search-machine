@@ -74,8 +74,8 @@ side too. If older entries are gone, the log starts in the middle, and only `rea
 
 After a crash the timer starts again at 0. The log then goes on from the last time before it, with a note.
 
-**No chip or RTL has the recorder yet.** This was tested with logs of the simulated card, packed the way the spec
-says. A boot with two searches needs 1,871 entries.
+**The simulated card has the recorder. No chip or RTL has it yet.** Its first test used logs of the simulated
+card, packed the way the spec says. A boot with two searches needs 1,871 entries.
 
 ## The format
 
