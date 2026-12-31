@@ -2,5 +2,11 @@ work/
 __pycache__/
 card/dma/build/
 card/dram/build/
+driver/*.o
+driver/*.ko
+driver/*.mod*
+driver/.*
+driver/modules.order
+driver/Module.symvers
 card/layout/build/
 card/timing/build/
