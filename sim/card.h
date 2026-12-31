@@ -50,4 +50,7 @@ void inside_slice(void);             // about a millisecond, so that registers a
 int inside_link_enabled(void);       // the firmware has let PCIe start
 void inside_reset_requested(void);   // the driver wrote reset_units
 void inside_pcie_reset(void);
+// For the trace recorder: the server used a register, or the card raised an interrupt.
+void inside_host_access(int write, uint64_t offset, int bytes, uint64_t value);
+void inside_interrupt(void);
 #endif
