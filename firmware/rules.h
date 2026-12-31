@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
-// The rules of card/spec/card.sail in plain C, for the simulated card. test_rules.c compares
-// every function here with the C code that Sail makes from the spec.
+// The rules of card/spec/card.sail in plain C, for the firmware and the simulated card.
+// sim/test_rules.sh compares every function here with the C code that Sail makes from the
+// spec.
 #ifndef TS_RULES_H
 #define TS_RULES_H
 #include <stdint.h>
@@ -43,6 +44,17 @@ static inline uint32_t rule_check_command(const queue *q, const ts_command *c) {
   return TS_ERROR_CODE_BAD_COMMAND;
 }
 
+static inline uint32_t rule_check_segment(const queue *q, uint64_t items, uint64_t ids,
+                                          uint32_t count) {
+  return rule_in_memory(q, items, (uint64_t)count * 16) &&
+         (!ids || rule_in_memory(q, ids, (uint64_t)count * 8)) ? 0 : TS_ERROR_CODE_BAD_CARD_ADDRESS;
+}
+// For the filter bits up to item `last`. The spec checks word by word, for each item that
+// a search reaches: the words follow one another, so the last one decides.
+static inline uint32_t rule_check_filter(const queue *q, uint64_t allowed, uint32_t last) {
+  return !allowed || rule_in_memory(q, allowed, ((uint64_t)last / 32 + 1) * 4)
+         ? 0 : TS_ERROR_CODE_BAD_CARD_ADDRESS;
+}
 static inline item_action rule_check_item(const queue *q, uint64_t row_bytes, uint64_t address,
                                           uint32_t rows, uint32_t width) {
   if (!rows || (uint64_t)width * 2 != row_bytes) return ITEM_SKIP;

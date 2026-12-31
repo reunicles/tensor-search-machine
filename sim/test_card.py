@@ -66,7 +66,7 @@ class Device:
 class Card:
     """The PCIe side of card N: its fault registers, and taking it away from the driver."""
     KIND, LOST_BASE, LOST_BYTES, DELAY_US = 0xfc0, 0xfc8, 0xfd0, 0xfd8
-    MEMORY, HANG, STUCK, DEAD, LOST_ONES = 1, 2, 3, 4, 5
+    MEMORY, HANG, STUCK, DEAD, LOST_ONES, SEARCH_MEMORY, SEARCH_HANG, FIRMWARE_HANG = 1, 2, 3, 4, 5, 6, 7, 8
     driver = "/sys/bus/pci/drivers/tensor_search/"
     def __init__(self, number):
         self.path = os.path.realpath(f"/sys/class/misc/tensor_search{number}/device")
@@ -172,6 +172,27 @@ def test_large_index_in_many_parts():
                 got = a[:size].tobytes()
                 assert got == want[0].tobytes() + want[1].tobytes(), (k, part, kind)
     ok(d.ts.tsIndexDestroy(x)); d.close()
+
+def test_searches_of_many_shapes():
+    """Long and short rows, runs of one-row queries, and items that fill much of the SRAM."""
+    d, ref = Device(), Device(path=os.environ["TS_REFERENCE"])
+    for width, items, longest, queries in ((2, 700, 3, 30), (64, 300, 40, 12), (129, 200, 1, 40),
+                                           (384, 40, 200, 9), (1000, 8, 300, 5)):
+        x, rx = d.index(width), ref.index(width)
+        for part in range(2):
+            counts = rng.integers(0, longest + 1, items).astype(np.uint32)
+            rows = rows_of(max(1, counts.sum()), width)
+            ok(d.add(x, host(rows), counts)); ok(ref.add(rx, host(rows), counts))
+        # Mostly one-row queries, with others in between.
+        qcounts = np.where(rng.random(queries) < 0.7, 1, rng.integers(0, 40, queries)).astype(np.uint32)
+        q = rows_of(max(1, qcounts.sum()), width); k = int(rng.integers(1, 129))
+        want = np.zeros((queries, k), np.int64), np.zeros((queries, k), np.float32)
+        got = np.zeros_like(want[0]), np.zeros_like(want[1])
+        ok(ref.search(rx, host(q), qcounts, k, host(want[0]), host(want[1])))
+        ok(d.search(x, host(q), qcounts, k, host(got[0]), host(got[1]))); ok(d.wait())
+        assert (got[0] == want[0]).all() and (got[1] == want[1]).all(), width
+        ok(d.ts.tsIndexDestroy(x))
+    d.close()
 
 def test_empty_index():
     d = Device(); x = d.index(4)
@@ -287,6 +308,17 @@ def test_command_that_never_ends():
     ok(d.wait(good)); assert (ids == w.ids).all()
     card.repair(); d.close()
 
+def test_search_that_fails():
+    """The same two faults, but met by a search instead of the copy before it."""
+    for fault in (Card.SEARCH_MEMORY, Card.SEARCH_HANG):
+        d = Device(); card = Card(0); w = Work(d); good = d.new_stream()
+        ids, scores = np.zeros_like(w.ids), np.zeros_like(w.scores)
+        card.set(card.DELAY_US, 3000)                      # so that it fails after start() returned
+        card.set(card.KIND, fault)
+        ok(w.start(host(ids), host(scores)))
+        assert d.wait() == DEVICE
+        w.check(good); card.repair(); d.close()
+
 def broken_card(kind):
     d = Device(); card = Card(0); w = Work(d)
     ids, scores = np.zeros_like(w.ids), np.zeros_like(w.scores)
@@ -299,11 +331,12 @@ def broken_card(kind):
     d = Device(); Work(d).check(); d.close()
 def test_card_that_a_reset_does_not_repair(): broken_card(Card.STUCK)
 def test_card_that_is_gone(): broken_card(Card.DEAD)
+def test_firmware_that_hangs(): broken_card(Card.FIRMWARE_HANG)   # sim/test_boot.py reads its trace
 
 def test_driver_unloads_during_work():
     d = Device(); card = Card(0); w = Work(d)
     a = noise(8 << 20); target = d.alloc(a.nbytes)
-    card.set(card.DELAY_US, 5000)
+    card.set(card.DELAY_US, 200000)                        # one command alone takes longer than the sleep below
     ok(d.copy(target, host(a)))
     result = []; t = threading.Thread(target=lambda: result.append(d.wait())); t.start()
     time.sleep(0.1); card.unbind(); t.join()
@@ -336,6 +369,10 @@ def test_top_of_card_memory():
     low = d.alloc(size - (1 << 20)); a = noise(100000); high = d.alloc(a.nbytes)
     assert high.address > size - (1 << 20)
     ok(d.copy(high, host(a))); ok(d.wait()); assert (d.download(high) == a).all()
+    if int(open(Card(0).path + "/resource").read().split("\n")[2].split()[1], 16) - Card(0).window + 1 < size:
+        fd = C.c_int(-1)                                   # above the window no other device can reach it
+        assert d.ts.tsMemExport(d.dev, high, C.byref(fd)) != OK
+        d.close(); return
     e = Device(1); peer = d.export(high); there = e.alloc(a.nbytes)
     ok(e.copy(there, peer)); ok(e.wait()); assert (e.download(there) == a).all()
     os.close(peer.fd); d.close(); e.close()
