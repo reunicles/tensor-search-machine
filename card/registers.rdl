@@ -82,9 +82,10 @@ addrmap ts_card {
   count_t cycles_waiting_for_dram @ 0x88;
   count_t cycles_waiting_for_multipliers @ 0x90;
   reg { name = "Progress of searches, to tell a long one from a stuck one";
-        desc = "Goes up each time a search unit has scored a tile of items, or a piece of a large item.
-                On FPGA cards and the chip a working search changes it at least once a second. The
-                size of a step means nothing, so software only compares it with an earlier value.
+        desc = "Goes up each time a search unit has scored a tile of items, or a piece of a large item,
+                and while the results are written. On FPGA cards and the chip a working search changes
+                it at least once a second if its rows have 32 numbers or more. Narrower rows make a
+                tile take longer: about 9 seconds in the worst case on the chip, by estimate. The size of a step means nothing, so software only compares it with an earlier value.
                 0 after a PCIe reset.";
         field { desc = "Counts up and wraps at 2^32"; } count[31:0]; } progress @ 0x98;
   reg { name = "Longest row that a search can score, in bytes";

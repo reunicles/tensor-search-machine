@@ -520,7 +520,7 @@ A second PCIe window (BAR 2, or as the card's own file says) opens onto card mem
 | 0x80 | `cycles_busy` | 63:0 | read | 0x0 |  |
 | 0x88 | `cycles_waiting_for_dram` | 63:0 | read | 0x0 |  |
 | 0x90 | `cycles_waiting_for_multipliers` | 63:0 | read | 0x0 |  |
-| 0x98 | `progress` | | | | Progress of searches, to tell a long one from a stuck one. Goes up each time a search unit has scored a tile of items, or a piece of a large item. On FPGA cards and the chip a working search changes it at least once a second. The size of a step means nothing, so software only compares it with an earlier value. 0 after a PCIe reset. |
+| 0x98 | `progress` | | | | Progress of searches, to tell a long one from a stuck one. Goes up each time a search unit has scored a tile of items, or a piece of a large item, and while the results are written. On FPGA cards and the chip a working search changes it at least once a second if its rows have 32 numbers or more. Narrower rows make a tile take longer: about 9 seconds in the worst case on the chip, by estimate. The size of a step means nothing, so software only compares it with an earlier value. 0 after a PCIe reset. |
 | | `count` | 31:0 | read |  | Counts up and wraps at 2^32 |
 | 0xa0 | `max_row` | 31:0 | read |  | Longest row that a search can score, in bytes. Twice the largest row width. A SEARCH with longer rows fails with bad_command. |
 
@@ -584,7 +584,7 @@ The firmware's side of the driver's command queue. The hardware keeps head, tail
 | 0xc8 | `reset_units` | 0 | read, write | 0x0 | Reset the search units. Any write stops the DMA engine and every streamer, drops their waiting copies, sets every done to 1 and restarts the units' cores at start. SRAM and DRAM keep their contents. Reads 1 until the last write of a stopped copy has landed. |
 | 0xd0 | `start` | 63:0 | read, write | 0x0 | Where the boot ROM sends the search units' cores. 0 after a reset: they wait in the ROM. |
 | 0xd8 | `max_row` | 31:0 | read, write | 0x0 | Longest row that a search can score, in bytes, for the driver. |
-| 0xe0 | `progress` | 31:0 | write | 0x0 | Report work done, for the driver. Adds the value to the driver's progress register. Each search unit writes 1 here after every tile, or piece of a large item. Writes from two units at once both count. Does nothing if no command runs. |
+| 0xe0 | `progress` | 31:0 | write | 0x0 | Report work done, for the driver. Adds the value to the driver's progress register. Each search unit writes 1 here after every tile, or piece of a large item, and core 0 after each segment while it writes the results. Writes from several cores at once all count. Does nothing if no command runs. |
 
 ## PCIe
 

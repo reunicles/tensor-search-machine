@@ -80,7 +80,8 @@ addrmap ts_queue #(longint unsigned UNITS = 2, longint unsigned SRAM_BYTES = 209
   reg { name = "Longest row that a search can score, in bytes, for the driver"; field {} bytes[31:0] = 0; } max_row @ 0xd8;
   reg { name = "Report work done, for the driver";
         desc = "Adds the value to the driver's progress register. Each search unit writes 1 here after
-                every tile, or piece of a large item. Writes from two units at once both count. Does
+                every tile, or piece of a large item, and core 0 after each segment while it writes the
+                results. Writes from several cores at once all count. Does
                 nothing if no command runs.";
         field { sw = w; swmod; } add[31:0] = 0; } progress @ 0xe0;
 };

@@ -155,6 +155,7 @@ supplier's simulation models.
 |---|---|
 | Registers in `clock_setup`, `pcie_setup` and `dram_setup` for the chip | A supplier. Their manuals come under a confidentiality agreement, so these files cannot be in this public repository |
 | Which open source core to build on | A comparison before the RTL starts |
-| Whether the boot ROM checks a signature, and how JTAG is locked | A decision before the chip is made. Both need fuses, which are not in this spec |
+| How JTAG is locked | A decision before the chip is made. It needs fuses, which are not in this spec |
+| Signed firmware | Not now: the boot ROM only finds damage, with a checksum. A signature check can still be added until the chip is made. It would need fuses too |
 | PCI vendor number and JTAG manufacturer number | PCI-SIG and JEDEC. Stand-ins are in `chip.toml` |
 | Factory test: scan, SRAM self-test and repair | The 12nm library and its tools |
