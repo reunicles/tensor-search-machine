@@ -47,9 +47,8 @@ for a firmware of 32 KB, if every instruction takes one cycle. Today's firmware 
 main copy is damaged past its header, the ROM has to read two copies, and that takes longer than
 20 ms.
 
-The checksum finds damage. It does not stop someone from writing another program. If cards that
-leave the lab have to refuse foreign programs, the ROM needs a signature check, and that has to
-be decided before the chip is made.
+The checksum finds damage. It does not stop someone from writing another program. That is fine for
+now. A signature check can come later, but only before the chip is made, because the ROM cannot change.
 
 ## Main firmware
 
@@ -150,5 +149,5 @@ work/sim/card --firmware work/sim/test_support.elf    # the support layer
 - **Reports of temperature and memory errors.** `chip.c` can read them, but no register
   shows them to the driver yet.
 - **Very wide rows.** One query row, its packed form and one item row have to fit in the SRAM
-  together. With 2 MB that allows rows of about 19,000 numbers. A wider one
-  ends with "bad command". The spec has no such limit yet.
+  together. With 2 MB that allows rows of about 19,000 numbers. The firmware
+  tells the driver its limit, and the library refuses wider ones.

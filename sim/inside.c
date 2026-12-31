@@ -225,6 +225,8 @@ static int queue_read(uint64_t address, uint64_t *value) {
   // The first look after a reset finds it still at work, to show whether the firmware waits.
   case TS_QUEUE_RESET_UNITS: *value = chip.stopping; chip.stopping = 0; return 1;
   case TS_QUEUE_START: *value = chip.start; return 1;
+  case TS_QUEUE_MAX_ROW: *value = i->q.max_row; return 1;
+  case TS_QUEUE_PROGRESS: return 1;
   }
   return 0;
 }
@@ -258,6 +260,8 @@ static int queue_write(uint64_t address, uint64_t value) {
     raise_interrupt();
     return 1;
   case TS_QUEUE_READY: i->q.ready = value & 1; return 1;
+  case TS_QUEUE_MAX_ROW: i->q.max_row = (uint32_t)value; return 1;
+  case TS_QUEUE_PROGRESS: rule_add_progress(&i->q, (uint32_t)value); return 1;
   case TS_QUEUE_RESET_UNITS:
     end_hang();
     reset_units();

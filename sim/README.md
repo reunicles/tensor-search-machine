@@ -81,8 +81,8 @@ To break the card, tests write to a few extra registers that only the simulated 
   a kernel built with `DMA_API_DEBUG` warns when two copies use the same host memory at once.
   Linux 7.0 added the flag that says this is intended.
 - After a failure the stream stops, as in CUDA. Other streams go on, and a new stream works.
-- `timeout_ms` of the module is how long a copy, or one query of a search, may take before the
-  driver resets the search units. It starts at 30 seconds.
+- `timeout_ms` of the module is how long a copy may take, or a search may stand still, before
+  the driver resets the search units. It starts at 30 seconds. A search moves with every tile.
 - Programs that use the same card trust one another. The driver checks the addresses in each
   command, but not those inside the item tables.
 - The PCI number 1234:5453 is a stand-in. A card needs a vendor number from PCI-SIG.

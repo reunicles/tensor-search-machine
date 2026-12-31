@@ -20,7 +20,8 @@ class Params(C.Structure):
 class Info(C.Structure):
     _fields_ = [("interface_version", C.c_uint32), ("search_units", C.c_uint32),
                 ("multipliers", C.c_uint32), ("max_k", C.c_uint32), ("memory_bytes", C.c_uint64),
-                ("tile_buffer_bytes", C.c_uint32), ("can_use_dmabuf", C.c_uint32)]
+                ("tile_buffer_bytes", C.c_uint32), ("can_use_dmabuf", C.c_uint32),
+                ("max_width", C.c_uint32)]
 class Queries(C.Structure):
     _fields_ = [("rows", Buffer), ("row_counts", C.c_void_p), ("count", C.c_uint32)]
 
@@ -331,6 +332,27 @@ def broken_card(kind):
     d = Device(); Work(d).check(); d.close()
 def test_card_that_a_reset_does_not_repair(): broken_card(Card.STUCK)
 def test_card_that_is_gone(): broken_card(Card.DEAD)
+def test_long_search_that_moves():
+    """It takes much longer than timeout_ms, which is 5 seconds here, and the driver lets it work."""
+    d = Device(); width = 128; rows = rows_of(1000, width); x = d.index(width)
+    for _ in range(24): ok(d.add(x, host(rows), np.ones(1000, np.uint32)))
+    ok(d.wait())
+    took, count = 0, 1
+    while took < 8:                                        # the plain C card needs more queries
+        queries = rows_of(20 * count, width); ids, scores = np.zeros((count, 3), np.int64), np.zeros((count, 3), np.float32)
+        begin = time.time()
+        ok(d.search(x, host(queries), np.full(count, 20, np.uint32), 3, host(ids), host(scores))); ok(d.wait())
+        took = time.time() - begin; count *= 2
+    d.close()
+
+def test_widest_row():
+    d = Device(); width = d.info().max_width
+    Work(d, items=20, width=min(width, 30000), k=3).check()
+    assert width >= 1024
+    x, p = C.c_void_p(), Params(0, 0, 0, width + 1)
+    if width < 1 << 30: assert d.ts.tsIndexCreate(d.dev, C.byref(p), C.byref(x)) == NOT_SUPPORTED
+    d.close()
+
 def test_firmware_that_hangs(): broken_card(Card.FIRMWARE_HANG)   # sim/test_boot.py reads its trace
 
 def test_driver_unloads_during_work():
@@ -360,7 +382,7 @@ def test_program_killed_during_work():
 
 def test_module_reload():
     subprocess.check_call(["busybox", "rmmod", "tensor_search"])
-    subprocess.check_call(["busybox", "insmod", os.environ["TS_MODULE"], "timeout_ms=2000"])
+    subprocess.check_call(["busybox", "insmod", os.environ["TS_MODULE"], "timeout_ms=5000"])
     while not os.path.exists("/dev/tensor_search1"): time.sleep(0.1)
     for n in (0, 1): d = Device(n); Work(d).check(); d.close()
 

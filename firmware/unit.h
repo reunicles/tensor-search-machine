@@ -17,6 +17,8 @@ int units_done(int *error);                      // 1 once all are done, with th
 
 // On a unit's core.
 char *unit_sram(uint32_t unit, uint64_t *bytes); // its free SRAM
+// Tells the driver that the search goes on. Called after every tile, or piece of a large item.
+static inline void report_progress(void) { device_write(TS_QUEUE_PROGRESS, 1); }
 // Queues a copy from card memory to the unit's SRAM. It waits only if the queue is full.
 void stream(uint32_t unit, void *target, uint64_t card_address, uint64_t bytes);
 int streams_over(uint32_t unit);                 // waits for all of them, returns 0 or an error

@@ -50,7 +50,7 @@
 
 static unsigned int timeout_ms = 30000;
 module_param(timeout_ms, uint, 0644);
-MODULE_PARM_DESC(timeout_ms, "Reset the search units when a copy, or one query of a search, takes longer");
+MODULE_PARM_DESC(timeout_ms, "Reset the search units when a copy takes longer, or a search makes no progress for so long");
 
 static unsigned int ready_ms = 10000;
 module_param(ready_ms, uint, 0644);
@@ -99,6 +99,7 @@ struct ts_device {
 	u64 last_seq;
 	bool dead;			/* takes no more work */
 	u32 watch_head;			/* the watchdog saw this ring_head ... */
+	u32 watch_progress;		/* ... and this progress ... */
 	unsigned long watch_since;	/* ... since this time */
 	bool watch_reset;
 
@@ -288,21 +289,10 @@ static void ts_recover(struct ts_device *ts)
 	writel(TS_STATUS_ERROR_MASK, ts->regs + TS_REG_STATUS);
 }
 
-/* How long the command at this ring position may take. */
-static unsigned long ts_patience(struct ts_device *ts, u32 head)
-{
-	const ts_command *command = &ts->ring[head % RING_ENTRIES];
-	u64 ms = timeout_ms;
-
-	if (command->op == TS_CMD_SEARCH)
-		ms *= max(command->query_count, 1u);
-	return msecs_to_jiffies(min_t(u64, ms, INT_MAX));
-}
-
 static void ts_watchdog(struct work_struct *work)
 {
 	struct ts_device *ts = container_of(work, struct ts_device, watchdog.work);
-	u32 head;
+	u32 head, progress;
 
 	mutex_lock(&ts->lock);
 	if (ts->dead || list_empty(&ts->jobs))
@@ -311,8 +301,11 @@ static void ts_watchdog(struct work_struct *work)
 	if (ts->dead)
 		goto out;
 	head = ts_read(ts, TS_REG_RING_HEAD);
-	if (head != ts->watch_head || head == ts->tail) {
+	progress = ts_read(ts, TS_REG_PROGRESS);	/* a long search moves this, not the head */
+	if (head != ts->watch_head || head == ts->tail ||
+	    (progress != ts->watch_progress && !ts->watch_reset)) {
 		ts->watch_head = head;
+		ts->watch_progress = progress;
 		ts->watch_since = jiffies;
 		ts->watch_reset = false;
 	} else if (ts->watch_reset && time_after(jiffies, ts->watch_since + HZ)) {
@@ -320,7 +313,7 @@ static void ts_watchdog(struct work_struct *work)
 		ts_kill(ts);
 		goto out;
 	} else if (!ts->watch_reset &&
-		   time_after(jiffies, ts->watch_since + ts_patience(ts, head))) {
+		   time_after(jiffies, ts->watch_since + msecs_to_jiffies(timeout_ms))) {
 		dev_warn(&ts->pdev->dev, "command %u does not end, resetting the search units\n",
 			 head);
 		writel(TS_CONTROL_ENABLE_MASK | TS_CONTROL_RESET_UNITS_MASK,
@@ -825,7 +818,8 @@ static int ts_search(struct ts_file *file, struct ts_ioctl_search *arg)
 		.query_rows = arg->query_rows, .allowed = arg->allowed };
 	int ret = -EINVAL;
 
-	if (!arg->k || arg->k > file->ts->info.max_k || !arg->segment_count || !arg->query_count)
+	if (!arg->k || arg->k > file->ts->info.max_k || !arg->segment_count || !arg->query_count ||
+	    arg->row_bytes > file->ts->info.max_row_bytes)
 		return -EINVAL;
 	mutex_lock(&file->lock);
 	stream = xa_load(&file->streams, arg->stream);
@@ -1179,6 +1173,7 @@ static int ts_read_info(struct ts_device *ts)
 				      pci_resource_len(ts->pdev, ts->card->window_bar)),
 		.tile_buffer_bytes = (u32)sizes << 10,
 		.direct_copy = !!(ts_read(ts, TS_REG_FEATURES) & TS_FEATURES_DIRECT_COPY_MASK),
+		.max_row_bytes = ts_read(ts, TS_REG_MAX_ROW),
 	};
 	return 0;
 }

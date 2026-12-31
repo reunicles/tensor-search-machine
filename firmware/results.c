@@ -44,6 +44,7 @@ static void write_results(void) {
   for (uint32_t g = 0; g < c->segment_count; g++) {
     ts_segment seg;
     chip_feed();
+    report_progress();
     copy_bytes(&seg, card_pointer(c->segments + g * sizeof seg), sizeof seg);
     for (uint64_t i = 0; i < count; i++) {
       uint32_t number = item_number(best[i]), at = number - seg.first_id;
@@ -53,6 +54,12 @@ static void write_results(void) {
       copy_bytes(card_pointer(ids + 8 * i), &id, 8);
     }
   }
+}
+
+uint32_t search_max_row(void) {
+  uint64_t free;
+  unit_sram(0, &free);                 // the same for each unit
+  return (uint32_t)(search_tile_bytes(free) / 16 / SRAM_ALIGN * SRAM_ALIGN);
 }
 
 int run_search(const ts_command *c, uint64_t memory_bytes, int (*must_stop)(void)) {

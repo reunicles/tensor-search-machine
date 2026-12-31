@@ -38,7 +38,8 @@ static struct command to_sail(const ts_command *c) {
   return out;
 }
 static struct card spec_state(const queue *q) {
-  struct card s = after_reset(q->memory_bytes, q->max_k);
+  struct card s = after_reset(q->memory_bytes, q->max_k, q->max_row);
+  s.progress = q->progress;
   s.stage = q->ready ? READY : PCIE_UP;
   s.enable = q->enable; s.busy = q->busy; s.error = q->error; s.head = q->head; s.tail = q->tail;
   s.log2_entries = q->log2_entries; s.interrupt_enable = q->interrupt_enable;
@@ -49,7 +50,8 @@ static int same(struct card s, const queue *q) {
   return (s.stage == READY) == !!q->ready && s.enable == !!q->enable && s.busy == !!q->busy &&
          s.error == q->error && s.head == q->head && s.tail == q->tail &&
          s.log2_entries == q->log2_entries && s.interrupt_enable == !!q->interrupt_enable &&
-         s.interrupt == !!q->interrupt && s.memory_size == q->memory_bytes && s.max_k == q->max_k;
+         s.interrupt == !!q->interrupt && s.memory_size == q->memory_bytes && s.max_k == q->max_k &&
+         s.max_row == q->max_row && s.progress == q->progress;
 }
 static int code(enum error e) {
   return e == E_none ? 0 : e == E_bad_command ? 1 : e == E_bad_card_address ? 2 :
@@ -90,7 +92,8 @@ static int test_chip(void) {
     inner_queue q = {.q = {.ready = rand() % 8 != 0, .enable = rand() % 8 != 0, .busy = rand() % 2,
                            .interrupt_enable = rand() % 2, .interrupt = rand() % 4 == 0,
                            .error = rand() % 4 ? 0 : 1 + rand() % 5, .head = bits(),
-                           .log2_entries = rand() % 32, .max_k = 128, .memory_bytes = 1 << 30},
+                           .log2_entries = rand() % 32, .max_k = 128, .max_row = 1536,
+               .progress = bits(), .memory_bytes = 1 << 30},
                      .reset_units = rand() % 2, .function_reset = rand() % 4 == 0}, t;
     q.q.tail = q.q.head + rand() % 3;
     struct inner_queue s = inner_state(&q);
@@ -155,7 +158,8 @@ int main(void) {
     queue q = {.ready = rand() % 8 != 0, .enable = rand() % 8 != 0, .busy = rand() % 2,
                .interrupt_enable = rand() % 2, .interrupt = rand() % 4 == 0,
                .error = rand() % 4 ? 0 : 1 + rand() % 5, .head = bits(),
-               .log2_entries = rand() % 32, .max_k = 128, .memory_bytes = memory};
+               .log2_entries = rand() % 32, .max_k = 128, .max_row = 1536,
+               .progress = bits(), .memory_bytes = memory};
     q.tail = q.head + rand() % 3;
     ts_command c = {.op = rand() % 5, .flags = rand() % 2 ? 0 : rand() % 6, .k = number(128),
                     .target = number(memory), .source = number(memory), .bytes = number(1536) & ~(uint64_t)(rand() % 4 != 0),
@@ -176,8 +180,9 @@ int main(void) {
     CHECK("check_item", a == (b == SCORE ? ITEM_SCORE : b == SKIP ? ITEM_SKIP : ITEM_BAD_ADDRESS));
     uint64_t ids = number(memory);
     uint32_t count = number(100), id = bits();
-    CHECK("check_segment", (int)rule_check_segment(&q, row, ids, count) ==
-                           code(check_segment(s, row, ids, count)));
+    uint32_t first_id = rand() % 2 ? number(100) : (uint32_t)-number(100);
+    CHECK("check_segment", (int)rule_check_segment(&q, row, ids, count, first_id) ==
+                           code(check_segment(s, row, ids, count, first_id)));
     CHECK("check_filter", (int)rule_check_filter(&q, c.allowed, id) ==
                           code(check_filter(s, c.allowed, id)));
     CHECK("slot", rule_slot(&q) == slot(s));
@@ -188,6 +193,7 @@ int main(void) {
     t = q; rule_finish_command(&t, &c, code(end)); CHECK("finish_command", same(finish_command(s, sc, end), &t));
     t = q; rule_fetch_failed(&t); CHECK("fetch_failed", same(fetch_failed(s), &t));
     t = q; rule_reset_units(&t); CHECK("reset_units", same(reset_units(s), &t));
+    t = q; rule_add_progress(&t, id); CHECK("add_progress", same(add_progress(s, id), &t));
     t = q; rule_function_reset(&t); CHECK("function_reset", same(function_reset(s), &t));
   }
   model_fini();
