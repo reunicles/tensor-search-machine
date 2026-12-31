@@ -269,13 +269,16 @@ def test_monitor_goes_on_after_a_wrong_address():
         assert "help" not in card.ask("") and "pins" in card.ask("help")
         assert "pass search" in card.ask("search")
 
-words = sys.argv[1:]
-tests = [(n[5:].replace("_", " "), f) for n, f in list(globals().items()) if n.startswith("test_")]
-failed = 0
-for name, f in tests:
-    if words and not any(w in name for w in words): continue
-    begin = time.time()
-    try: f(); print(f"ok      {name} ({time.time() - begin:.1f} s)", flush=True)
-    except Exception: failed += 1; print(f"FAILED  {name}", flush=True); traceback.print_exc()
-print(f"{failed} failed" if failed else "all passed")
-sys.exit(failed != 0)
+def main():
+    words = sys.argv[1:]
+    tests = [(n[5:].replace("_", " "), f) for n, f in list(globals().items()) if n.startswith("test_")]
+    failed = 0
+    for name, f in tests:
+        if words and not any(w in name for w in words): continue
+        begin = time.time()
+        try: f(); print(f"ok      {name} ({time.time() - begin:.1f} s)", flush=True)
+        except Exception: failed += 1; print(f"FAILED  {name}", flush=True); traceback.print_exc()
+    print(f"{failed} failed" if failed else "all passed")
+    sys.exit(failed != 0)
+
+if __name__ == "__main__": main()

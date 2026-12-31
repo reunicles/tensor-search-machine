@@ -8,7 +8,6 @@
 #define TS_IMAGE_H
 #include <stdint.h>
 #include "boot_rules.h"
-#include "slow.h"
 
 #define IMAGE_MAGIC         0x57465354    // "TSFW"
 #define IMAGE_MOST_BYTES    0x40000       // in SRAM, with its variables and core 0's stack
@@ -26,7 +25,9 @@ typedef struct {
   uint32_t header_check;                  // CRC-32 of the header up to here
 } image_header;                           // the program starts at SRAM's first byte
 
-// Places in the flash.
+// The flash, and the places in it. The board controller uses this file too, see controller/.
+#define FLASH_BYTES         0x200000
+#define FLASH_SECTOR        0x1000        // the smallest part that can be erased
 #define FLASH_MAIN          0x000000
 #define FLASH_BACKUP        0x080000
 #define FLASH_MONITOR       0x100000

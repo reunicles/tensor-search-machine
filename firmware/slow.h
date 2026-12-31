@@ -7,6 +7,7 @@
 #define TS_SLOW_H
 #include <stdint.h>
 #include "../card/chip_registers.h"
+#include "image.h"
 
 #define SPI_RECEIVE         (1 << TS_SPI_FLASH_COMMAND_DIRECTION_SHIFT)
 #define SPI_SEND            (2 << TS_SPI_FLASH_COMMAND_DIRECTION_SHIFT)
@@ -21,10 +22,7 @@
 #define SLOW_CLOCK_HZ       100000000
 #define UART_BAUD           115200
 
-// Flash, 2 MB. Image formats are in image.h.
-#define FLASH_BYTES         0x200000
-#define FLASH_SECTOR        0x1000        // the smallest part that can be erased
-#define FLASH_PAGE          0x100         // the most that one command can write
+#define FLASH_PAGE          0x100         // the most that one command can write. More about the flash is in image.h
 
 void slow_start(void);
 // The UART takes 87 us for a character and queues 32. This waits while the queue is full.

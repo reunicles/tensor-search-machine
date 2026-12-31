@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: BSD-2-Clause
+//
+// ST's evaluation board with the microcontroller meant for the card. The pins are free ones of
+// that board. The card's own pins come with its schematic, and then this file is replaced.
+#define CHANNEL(n, input) channel@n { reg = <input>; zephyr,gain = "ADC_GAIN_1"; zephyr,reference = "ADC_REF_INTERNAL"; \
+  zephyr,acquisition-time = <ADC_ACQ_TIME_DEFAULT>; zephyr,resolution = <12>; }
+
+/ {
+  zephyr,user {
+    enable-gpios = <&gpioe 7 GPIO_ACTIVE_HIGH>, <&gpioe 8 GPIO_ACTIVE_HIGH>,
+                   <&gpioe 9 GPIO_ACTIVE_HIGH>, <&gpioe 10 GPIO_ACTIVE_HIGH>;
+    reset-gpios = <&gpioe 11 GPIO_ACTIVE_LOW>;
+    warning-gpios = <&gpioe 12 GPIO_ACTIVE_HIGH>;
+    flash-select-gpios = <&gpioe 13 GPIO_ACTIVE_HIGH>;
+    // 12 V; core, link, ddr, io: voltage and current each
+    io-channels = <&adc1 3>, <&adc1 15>, <&adc1 0>, <&adc1 1>, <&adc1 10>,
+                  <&adc1 11>, <&adc1 12>, <&adc1 13>, <&adc1 4>;
+    health-buses = <&i2c2 &i2c4>;
+  };
+};
+
+// They use the same pins.
+&mac { status = "disabled"; };
+&mdio { status = "disabled"; };
+&i3c1 { status = "disabled"; };
+&dac1 { status = "disabled"; };
+
+&adc1 {
+  pinctrl-0 = <&adc1_inp3_pa6 &adc1_inp15_pa3 &adc1_inp0_pa0 &adc1_inp1_pa1 &adc1_inp10_pc0
+               &adc1_inp11_pc1 &adc1_inp12_pc2 &adc1_inp13_pc3 &adc1_inp4_pc4>;
+  /delete-node/ channel@12;
+  CHANNEL(0, 0); CHANNEL(1, 1); CHANNEL(3, 3); CHANNEL(4, 4); CHANNEL(a, 10);
+  CHANNEL(b, 11); CHANNEL(c, 12); CHANNEL(d, 13); CHANNEL(f, 15);
+};
+
+&i2c1 {
+  temperature_board: temperature@48 { compatible = "adi,adt7420"; reg = <0x48>; };
+  temperature_memory: temperature@49 { compatible = "adi,adt7420"; reg = <0x49>; };
+};
+
+// To the server's SMBus
+&i2c2 {
+  pinctrl-0 = <&i2c2_scl_pf1 &i2c2_sda_pf0>;
+  pinctrl-names = "default";
+  status = "okay";
+};
+// To the chip
+&i2c4 {
+  pinctrl-0 = <&i2c4_scl_pd12 &i2c4_sda_pd13>;
+  pinctrl-names = "default";
+  status = "okay";
+};
+
+&spi1 {
+  chip_flash: flash@0 {
+    compatible = "jedec,spi-nor";
+    reg = <0>;
+    spi-max-frequency = <DT_FREQ_M(10)>;
+    size = <DT_SIZE_M(16)>;                // bits, as FLASH_BYTES in firmware/slow.h
+    jedec-id = [00 00 00];                 // stand-in: the part is not chosen
+    zephyr,deferred-init;
+  };
+};
