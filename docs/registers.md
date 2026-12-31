@@ -480,11 +480,11 @@ A second PCIe window (BAR 2, or as the card's own file says) opens onto card mem
 |---|---|---|---|---|---|
 | 0x00 | `id` | | | | Identity. |
 | | `magic` | 31:0 | read | 0x54534331 | Always 0x54534331, 'TSC1' |
-| | `minor` | 47:32 | read | 0x4 | Added features; old software still works |
+| | `minor` | 47:32 | read | 0x5 | Added features; old software still works |
 | | `major` | 63:48 | read | 0x0 | Changes when old software would break |
 | 0x08 | `memory_size` | 63:0 | read |  | Card memory in bytes. |
 | 0x10 | `sizes` | | | | Sizes. |
-| | `tile_kib` | 31:0 | read |  | On-chip tile buffer in KiB |
+| | `tile_kib` | 31:0 | read |  | SRAM of each search unit in KiB |
 | | `max_k` | 47:32 | read |  | Largest k |
 | 0x18 | `control` | | | | Control. |
 | | `enable` | 0 | read, write | 0x0 | 1 lets the card fetch commands |
@@ -520,6 +520,9 @@ A second PCIe window (BAR 2, or as the card's own file says) opens onto card mem
 | 0x80 | `cycles_busy` | 63:0 | read | 0x0 |  |
 | 0x88 | `cycles_waiting_for_dram` | 63:0 | read | 0x0 |  |
 | 0x90 | `cycles_waiting_for_multipliers` | 63:0 | read | 0x0 |  |
+| 0x98 | `progress` | | | | Progress of searches, to tell a long one from a stuck one. Goes up each time a search unit has scored a tile of items, or a piece of a large item. On FPGA cards and the chip a working search changes it at least once a second. The size of a step means nothing, so software only compares it with an earlier value. 0 after a PCIe reset. |
+| | `count` | 31:0 | read |  | Counts up and wraps at 2^32 |
+| 0xa0 | `max_row` | 31:0 | read |  | Longest row that a search can score, in bytes. Twice the largest row width. A SEARCH with longer rows fails with bad_command. |
 
 ## DMA engine and streamers
 
@@ -574,12 +577,14 @@ The firmware's side of the driver's command queue. The hardware keeps head, tail
 | 0x60 | `clock` | 31:0 | read, write | 0x0 | Clock of the search units in kHz, for the driver. |
 | 0x68 | `platform` | 7:0 | read, write | 0x0 | Kind of card, for the driver. |
 | 0x70 | `card_window` | 63:0 | read, write | 0x0 | Size of the PCIe window onto card memory, for the driver. |
-| 0x78 | `ready` | 0 | read, write | 0x0 | The seven registers above are filled in. The driver reads them as 0 until this is 1. The firmware changes none of them afterwards. |
+| 0x78 | `ready` | 0 | read, write | 0x0 | The registers for the driver are filled in. These are 0x40 to 0x70 and max_row. The driver reads them as 0 until this is 1. The firmware changes none of them afterwards. |
 | 0x80 + 16 x i, i up to 1 | `search.go` | 0 | write | 0x0 | Start the unit's program on the next search. Any write. Sets done to 0 and wakes the unit's core. |
 | 0x88 + 16 x i, i up to 1 | `search.done` | 8:0 | read, write | 0x1 | How the search ended. The unit's core writes 1 plus the error code. 0 from go until then, and 1 after a reset. |
 | 0xc0 | `sram_bytes` | 63:0 | read | 0x200000 | SRAM of each search unit in bytes. |
 | 0xc8 | `reset_units` | 0 | read, write | 0x0 | Reset the search units. Any write stops the DMA engine and every streamer, drops their waiting copies, sets every done to 1 and restarts the units' cores at start. SRAM and DRAM keep their contents. Reads 1 until the last write of a stopped copy has landed. |
 | 0xd0 | `start` | 63:0 | read, write | 0x0 | Where the boot ROM sends the search units' cores. 0 after a reset: they wait in the ROM. |
+| 0xd8 | `max_row` | 31:0 | read, write | 0x0 | Longest row that a search can score, in bytes, for the driver. |
+| 0xe0 | `progress` | 31:0 | write | 0x0 | Report work done, for the driver. Adds the value to the driver's progress register. Each search unit writes 1 here after every tile, or piece of a large item. Writes from two units at once both count. Does nothing if no command runs. |
 
 ## PCIe
 

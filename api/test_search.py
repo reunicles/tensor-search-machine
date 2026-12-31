@@ -23,7 +23,8 @@ class Params(C.Structure):
 class Info(C.Structure):
     _fields_ = [("interface_version", C.c_uint32), ("search_units", C.c_uint32),
                 ("multipliers", C.c_uint32), ("max_k", C.c_uint32), ("memory_bytes", C.c_uint64),
-                ("tile_buffer_bytes", C.c_uint32), ("can_use_dmabuf", C.c_uint32)]
+                ("tile_buffer_bytes", C.c_uint32), ("can_use_dmabuf", C.c_uint32),
+                ("max_width", C.c_uint32)]
 class Queries(C.Structure):
     _fields_ = [("rows", Buffer), ("row_counts", C.c_void_p), ("count", C.c_uint32)]
 
@@ -53,7 +54,7 @@ dev, stream, event = C.c_void_p(), C.c_void_p(), C.c_void_p()
 ok(ts.tsDeviceOpen(0, C.byref(dev))); ok(ts.tsStreamCreate(dev, C.byref(stream))); ok(ts.tsEventCreate(dev, C.byref(event)))
 info = Info(); ok(ts.tsDeviceGetInfo(dev, C.byref(info)))
 assert info.interface_version >> 16 == 0, "this suite checks interface version 0.x"
-assert info.max_k > 0
+assert info.max_k > 0 and info.max_width >= 768
 values = lambda rows, width: (rng.integers(-1024, 1025, (rows, width)) / 1024).astype(np.float16)
 
 checked = 0

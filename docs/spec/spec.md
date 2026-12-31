@@ -2,7 +2,7 @@
 
 Functional spec
 
-Draft 0.1, for review
+Draft 0.2, for review
 
 %%% ---- pages after the contents ----
 
@@ -10,6 +10,7 @@ Draft 0.1, for review
 
 | Version | Date | What changed |
 |---|---|---|
+| Draft 0.2 | 31 December 2026 | Card interface Draft 0.5: the registers `progress` and `max_row`, and `bad_command` for rows that are too long and item numbers that wrap |
 | Draft 0.1 | 29 December 2026 | First version of this document. It describes card interface Draft 0.4, chip registers Draft 0.1 and four search instructions |
 
 # How to read this document {.front}
@@ -244,6 +245,15 @@ An item without rows, or with another row width than the query, is skipped witho
 addresses are in card memory. The card checks the lists before it starts, and what the lists point
 to when the search gets there. No entry of a list that passed can lie outside card memory
 ([@rule:segment_tables_stay_in_card_memory]).
+
+`k` is at most `sizes.max_k`, and a row at most `max_row` bytes long ([@rule:a_search_fits_the_card]).
+The numbers of the items in a segment, from `first_id` on, may not pass 2<sup>32</sup> − 1, so no two
+items of a segment share a number ([@rule:item_numbers_never_wrap]). A search that breaks one of these
+limits fails with `bad_command`.
+
+**A long search shows that it is alive.** The register `progress` goes up after every tile. A driver
+that waits for a search compares it with the last value, and resets the search units only if it has
+stood still for too long. A COPY does not change it.
 
 :::layout ts_segment "One segment, 24 bytes"
 
@@ -553,7 +563,7 @@ shows, if a command was running ([@rule:a_unit_reset_is_reported]).
 
 :::errors "Error codes that the driver sees, in status.error_code"
 : none | Nothing failed
-: bad_command | Compare the 64 bytes with [the checks](#checks). Often `k` is too large, `bytes` is odd or a flag is set on a SEARCH
+: bad_command | Compare the 64 bytes with [the checks](#checks). Often `k` or `bytes` is too large, `bytes` is odd or a flag is set on a SEARCH. If the command is right, look for a segment whose item numbers pass 2<sup>32</sup> − 1
 : bad_card_address | An address in the command, the segment list, the item table or the filter. Remember that commands use card addresses, from 0
 : card_memory | `memory.first_failed` has the address. A first guess: if it moves from run to run, the DIMM's settings, and if it stays, the DIMM
 : pcie_read | `pcie.failed_reads` goes up. Is the ring address one that the card may read, and is bus mastering on? Was a GPU reset?
@@ -689,13 +699,6 @@ These are about hardware and time, so no solver can prove them from the spec. No
 ## Still open {#open}
 
 :::include ../chip.md "Still open"
-
-These details of the card interface are planned for its Draft 0.5:
-
-- A register that counts finished queries, so that a long search shows progress.
-- A register with the largest row that the card can score, and `bad_command` for wider ones. The firmware's
-  limit is about 19,000 numbers.
-- `bad_command` if `first_id` plus `count` of a segment passes 2<sup>32</sup>.
 
 ## Every register by address {#address-index .appendix}
 

@@ -1501,6 +1501,12 @@
 #define TS_QUEUE_RESET_UNITS_BUSY_SHIFT              0
 #define TS_QUEUE_RESET_UNITS_BUSY_MASK               0x1ull
 #define TS_QUEUE_START                               (TS_MAP_QUEUE + 0xd0)
+#define TS_QUEUE_MAX_ROW                             (TS_MAP_QUEUE + 0xd8)
+#define TS_QUEUE_MAX_ROW_BYTES_SHIFT                 0
+#define TS_QUEUE_MAX_ROW_BYTES_MASK                  0xffffffffull
+#define TS_QUEUE_PROGRESS                            (TS_MAP_QUEUE + 0xe0)
+#define TS_QUEUE_PROGRESS_ADD_SHIFT                  0
+#define TS_QUEUE_PROGRESS_ADD_MASK                   0xffffffffull
 
 // ---- PCIe ----
 #define TS_PCIE_CONTROL                              (TS_MAP_PCIE + 0x00)

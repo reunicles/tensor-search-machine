@@ -37,6 +37,8 @@ typedef struct {
   uint64_t ids;            // Card address of the caller's id (i64) of each item, or 0
   uint32_t count;          // Number of items
   uint32_t first_id;       // The item at position i has number first_id + i
+                           // The numbers may not pass 2^32 - 1. If they do, the search fails with
+                           // bad_command.
 } ts_segment;
 _Static_assert(sizeof(ts_segment) == 24, "layout");
 
@@ -51,7 +53,7 @@ typedef struct {
                            // first for each query. Unused places get id -1 and score minus
                            // infinity.
   uint64_t source;         // COPY: from.  SEARCH: query rows, back to back in card memory.  SIGNAL: value
-  uint64_t bytes;          // COPY: number of bytes.  SEARCH: bytes in one row, twice the row width
+  uint64_t bytes;          // COPY: number of bytes.  SEARCH: bytes in one row, twice the row width, at most max_row
   uint64_t segments;       // SEARCH: card address of the ts_segment list
   uint32_t segment_count;  // SEARCH: number of segments
   uint32_t query_count;    // SEARCH: number of queries

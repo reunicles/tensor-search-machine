@@ -1,6 +1,6 @@
 # The chip's functional spec
 
-**Status: draft 0.1, for review.** The register files, the C headers and the rules below exist and
+**Status: draft 0.2, for review.** The register files, the C headers and the rules below exist and
 are checked. There is no RTL yet.
 
 This is everything that software and firmware need to know about the chip, in files that
@@ -21,7 +21,7 @@ with drawings, worked examples, numbered rules and a chapter for when something 
 | What the driver sees happen | [`card/spec/card.sail`](../card/spec/card.sail) | C and SystemVerilog |
 | What the firmware sees happen | [`card/spec/chip.sail`](../card/spec/chip.sail) | C |
 
-[`card/spec/check.sh`](../card/spec/check.sh) checks all of it in about 15 seconds. It proves 21
+[`card/spec/check.sh`](../card/spec/check.sh) checks all of it in about 15 seconds. It proves 23
 rules for every possible state. Four of them say that the two views fit together: whatever the
 firmware does with its registers, the driver sees what its own spec promises.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Registers of the tensor search card, in PCIe BAR 0. Draft 0.4.
+// Registers of the tensor search card, in PCIe BAR 0. Draft 0.5.
 // Proposed, waiting for the test board review: the second window, card_window, direct_copy
 // and the error codes.
 addrmap ts_card {
@@ -38,10 +38,10 @@ addrmap ts_card {
 
   reg { name = "Identity";
         field { hw = na; desc = "Always 0x54534331, 'TSC1'"; } magic[31:0] = 32'h54534331;
-        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0004;
+        field { hw = na; desc = "Added features; old software still works"; } minor[47:32] = 16'h0005;
         field { hw = na; desc = "Changes when old software would break"; } major[63:48] = 16'h0000; } id @ 0x00;
   reg { name = "Card memory in bytes"; field {} bytes[63:0]; } memory_size @ 0x08;
-  reg { name = "Sizes"; field { desc = "On-chip tile buffer in KiB"; } tile_kib[31:0];
+  reg { name = "Sizes"; field { desc = "SRAM of each search unit in KiB"; } tile_kib[31:0];
         field { desc = "Largest k"; } max_k[47:32]; } sizes @ 0x10;
   reg { name = "Control";
         field { sw = rw; hw = r; desc = "1 lets the card fetch commands"; } enable[0:0] = 0;
@@ -81,4 +81,13 @@ addrmap ts_card {
   count_t cycles_busy @ 0x80;
   count_t cycles_waiting_for_dram @ 0x88;
   count_t cycles_waiting_for_multipliers @ 0x90;
+  reg { name = "Progress of searches, to tell a long one from a stuck one";
+        desc = "Goes up each time a search unit has scored a tile of items, or a piece of a large item.
+                On FPGA cards and the chip a working search changes it at least once a second. The
+                size of a step means nothing, so software only compares it with an earlier value.
+                0 after a PCIe reset.";
+        field { desc = "Counts up and wraps at 2^32"; } count[31:0]; } progress @ 0x98;
+  reg { name = "Longest row that a search can score, in bytes";
+        desc = "Twice the largest row width. A SEARCH with longer rows fails with bad_command.";
+        field {} bytes[31:0]; } max_row @ 0xA0;
 };
