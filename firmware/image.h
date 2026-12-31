@@ -30,6 +30,7 @@ typedef struct {
 #define FLASH_MAIN          0x000000
 #define FLASH_BACKUP        0x080000
 #define FLASH_MONITOR       0x100000
+#define FLASH_CRASH         0x1c0000      // the trace of a crash, see recorder.h
 #define FLASH_SCRATCH       (FLASH_BYTES - FLASH_SECTOR)   // free for tests
 
 static inline uint32_t flash_place(int from) {

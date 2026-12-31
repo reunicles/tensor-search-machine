@@ -66,7 +66,7 @@ class Device:
 class Card:
     """The PCIe side of card N: its fault registers, and taking it away from the driver."""
     KIND, LOST_BASE, LOST_BYTES, DELAY_US = 0xfc0, 0xfc8, 0xfd0, 0xfd8
-    MEMORY, HANG, STUCK, DEAD, LOST_ONES, SEARCH_MEMORY, SEARCH_HANG = 1, 2, 3, 4, 5, 6, 7
+    MEMORY, HANG, STUCK, DEAD, LOST_ONES, SEARCH_MEMORY, SEARCH_HANG, FIRMWARE_HANG = 1, 2, 3, 4, 5, 6, 7, 8
     driver = "/sys/bus/pci/drivers/tensor_search/"
     def __init__(self, number):
         self.path = os.path.realpath(f"/sys/class/misc/tensor_search{number}/device")
@@ -331,6 +331,7 @@ def broken_card(kind):
     d = Device(); Work(d).check(); d.close()
 def test_card_that_a_reset_does_not_repair(): broken_card(Card.STUCK)
 def test_card_that_is_gone(): broken_card(Card.DEAD)
+def test_firmware_that_hangs(): broken_card(Card.FIRMWARE_HANG)   # sim/test_boot.py reads its trace
 
 def test_driver_unloads_during_work():
     d = Device(); card = Card(0); w = Work(d)

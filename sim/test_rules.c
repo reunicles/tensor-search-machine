@@ -126,6 +126,15 @@ static int test_chip(void) {
     __auto_type w = watchdog_step(left, false);
     CHECK("watchdog_step", w.tup0 == left_after && w.tup1 == !!resets);
 
+    recorder_state r = {.record = rand() % 2, .position = rand() % 4 ? bits() : UINT32_MAX}, r2 = r;
+    struct recorder model = {.record = r.record, .position = r.position}, after_model = record_event(model);
+    block_record_event(&r2);
+    CHECK("record_event", after_model.record == !!r2.record && after_model.position == r2.position);
+    enum reset_kind kind = rand() % 2 ? POWER : rand() % 2 ? WATCHDOG : HEAT;
+    after_model = recorder_after_reset(model, kind);
+    r2 = r; block_recorder_after_reset(&r2, kind == POWER);
+    CHECK("recorder_after_reset", after_model.record == !!r2.record && after_model.position == r2.position);
+
     uint32_t mode = rand() % 4, m = rand() % 2, after = rand() % 2;
     enum program p = first_choice(mode, m, after);
     CHECK("first_choice", program_number(p) == boot_first_choice(mode, m, after));

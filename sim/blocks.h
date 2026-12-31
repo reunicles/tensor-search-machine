@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // The rules of card/spec/chip.sail in plain C, for the simulated card: the command queue from
-// the inside, copy engines, events, watchdog and who may reach what. sim/test_rules.sh compares
+// the inside, copy engines, events, watchdog, trace recorder and who may reach what. sim/test_rules.sh compares
 // every function here with the C code that Sail makes from the spec.
 #ifndef TS_BLOCKS_H
 #define TS_BLOCKS_H
@@ -81,5 +81,19 @@ static inline uint32_t block_next_pending(uint32_t pending, uint32_t set, uint32
 static inline int block_watchdog_step(uint32_t *left) {
   if (!*left) return 0;
   return !--*left;
+}
+
+// ---- trace recorder ----
+
+typedef struct {
+  int record;
+  uint32_t position;           // entries since power came on
+} recorder_state;
+
+static inline void block_record_event(recorder_state *r) { if (r->record) r->position++; }
+static inline void block_recorder_after_reset(recorder_state *r, int is_power) {
+  if (is_power) { *r = (recorder_state){.record = 1}; return; }
+  block_record_event(r);
+  r->record = 0;
 }
 #endif

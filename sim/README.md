@@ -54,7 +54,7 @@ sim/test_rules.sh                        # compares the rules in rules.h, blocks
 | Normal work | Copies of all sizes, indexes in many parts, filters, results into GPU memory, rows and queries of many shapes, 64 GB |
 | Two devices | One card writes straight into the other. One card's driver unloads while the other uses its memory |
 | A lost GPU | It stops answering, or reads as all ones. The search reports an error instead of losing results |
-| A broken card | Memory error, a command that never ends, a card that a reset does not help, a card that is gone |
+| A broken card | Memory error, a command that never ends, a card that a reset does not help, a card that is gone, a firmware that hangs and leaves its trace in the flash |
 | Start-up | Damaged, missing and lying firmware in the flash, start-up pins, stuck memory bits, the watchdog, PCIe within 20 ms |
 | Programs | Killed in the middle, wrong addresses, many threads, driver reloaded while files are open |
 

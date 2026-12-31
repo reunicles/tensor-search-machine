@@ -27,9 +27,10 @@ int chip_start_pcie(uint64_t *window_bytes) {
 
 int chip_start_clocks(uint32_t *khz) {
   uint32_t status;
-  uint64_t end = device_read(TS_TIMER_TIME) + 100 * TICKS_PER_MS;
+  uint64_t end;
   if (!support_setup_clocks()) return 0;
   device_write32(TS_SYSTEM_CLOCK_REQUEST, support_khz);
+  end = device_read(TS_TIMER_TIME) + 100 * TICKS_PER_MS;
   while (!((status = device_read32(TS_SYSTEM_CLOCK_STATUS)) & TS_SYSTEM_CLOCK_STATUS_LOCKED_MASK)) {
     if (status & TS_SYSTEM_CLOCK_STATUS_REFUSED_MASK || device_read(TS_TIMER_TIME) > end) return 0;
     device_write(TS_TIMER_COMPARE(0), end + 1);

@@ -10,6 +10,7 @@
 #include "chip.h"
 #include "ddr.h"
 #include "image.h"
+#include "recorder.h"
 #include "search.h"
 #include "slow.h"
 #include "support.h"
@@ -302,6 +303,12 @@ static void run_line(char *line) {
     if (same(word[0], tests[i].name) && words <= 2) { run_test(i, value[1]); return; }
   if (same(word[0], "all")) {
     for (uint32_t i = 0; i < TESTS; i++) run_test(i, 16);
+  } else if (same(word[0], "trace") && words == 1) {
+    recorder_print();
+  } else if (same(word[0], "crash") && words == 1) {
+    if (!recorder_print_saved()) log_line("no crash is saved");
+  } else if (same(word[0], "forget") && words == 1) {
+    log_line(recorder_forget() ? "erased" : "FAIL: the flash");
   } else if (same(word[0], "read") && words >= 2) {
     uint64_t step = is_32_bits(value[1]) ? 4 : 8, n = words == 3 ? value[2] : 1;
     for (uint64_t i = 0; i < n; i++)
@@ -312,6 +319,8 @@ static void run_line(char *line) {
   } else {
     for (uint32_t i = 0; i < TESTS; i++) log_line("%s    %s", tests[i].name, tests[i].help);
     log_line("all    every test above, ddr with 16 MB");
+    log_line("trace    the last events in the chip, for recorder.py. Stops the recorder");
+    log_line("crash    the same for the crash saved in the flash. forget    erases it");
     log_line("read ADDRESS [COUNT], write ADDRESS VALUE    0x for hexadecimal");
   }
 }
