@@ -66,7 +66,7 @@ class Device:
 class Card:
     """The PCIe side of card N: its fault registers, and taking it away from the driver."""
     KIND, LOST_BASE, LOST_BYTES, DELAY_US = 0xfc0, 0xfc8, 0xfd0, 0xfd8
-    MEMORY, HANG, STUCK, DEAD, LOST_ONES, SEARCH_MEMORY, SEARCH_HANG = 1, 2, 3, 4, 5, 6, 7
+    MEMORY, HANG, STUCK, DEAD, LOST_ONES, SEARCH_MEMORY, SEARCH_HANG, FIRMWARE_HANG = 1, 2, 3, 4, 5, 6, 7, 8
     driver = "/sys/bus/pci/drivers/tensor_search/"
     def __init__(self, number):
         self.path = os.path.realpath(f"/sys/class/misc/tensor_search{number}/device")
@@ -331,11 +331,12 @@ def broken_card(kind):
     d = Device(); Work(d).check(); d.close()
 def test_card_that_a_reset_does_not_repair(): broken_card(Card.STUCK)
 def test_card_that_is_gone(): broken_card(Card.DEAD)
+def test_firmware_that_hangs(): broken_card(Card.FIRMWARE_HANG)   # sim/test_boot.py reads its trace
 
 def test_driver_unloads_during_work():
     d = Device(); card = Card(0); w = Work(d)
     a = noise(8 << 20); target = d.alloc(a.nbytes)
-    card.set(card.DELAY_US, 5000)
+    card.set(card.DELAY_US, 200000)                        # one command alone takes longer than the sleep below
     ok(d.copy(target, host(a)))
     result = []; t = threading.Thread(target=lambda: result.append(d.wait())); t.start()
     time.sleep(0.1); card.unbind(); t.join()
@@ -368,6 +369,10 @@ def test_top_of_card_memory():
     low = d.alloc(size - (1 << 20)); a = noise(100000); high = d.alloc(a.nbytes)
     assert high.address > size - (1 << 20)
     ok(d.copy(high, host(a))); ok(d.wait()); assert (d.download(high) == a).all()
+    if int(open(Card(0).path + "/resource").read().split("\n")[2].split()[1], 16) - Card(0).window + 1 < size:
+        fd = C.c_int(-1)                                   # above the window no other device can reach it
+        assert d.ts.tsMemExport(d.dev, high, C.byref(fd)) != OK
+        d.close(); return
     e = Device(1); peer = d.export(high); there = e.alloc(a.nbytes)
     ok(e.copy(there, peer)); ok(e.wait()); assert (e.download(there) == a).all()
     os.close(peer.fd); d.close(); e.close()

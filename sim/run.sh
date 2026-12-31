@@ -7,14 +7,17 @@
 #   sim/run.sh COMMAND [ARG...]    another command, for example python3 api/test_search.py
 #
 # Run sim/setup.sh once before. Settings: MEMORY (MB on each card, default 1024),
-# TIMEOUT (seconds, default 900), LOG (default work/sim/log), FIRMWARE (default
-# work/sim/firmware.elf; empty for the plain C model, which is faster), SRAM (KB, default 32768).
+# TIMEOUT (seconds, default 900), LOG (default work/sim/log), SRAM (KB in each search
+# unit, default as the chip), PINS (start-up pins, 3 for a memory window of 256 MB),
+# TRACE (a file name; each card logs its registers and commands there, with 0 or 1 added).
+# FLASH (a file name; each card keeps its flash there, with 0 or 1 added).
+# The cards start with their boot ROM and a flash image. FIRMWARE=FILE loads that program
+# instead, and FIRMWARE= (empty) uses the plain C model, which is faster.
 set -eu
 cd "$(dirname "$0")/.."
 here=$PWD
 work=$here/work/sim
 log=${LOG:-$work/log}
-FIRMWARE=${FIRMWARE-$work/firmware.elf}
 [ $# -gt 0 ] || set -- python3 sim/test_card.py
 [ -x "$work/card" ] || { echo "run sim/setup.sh first" >&2; exit 2; }
 
@@ -22,12 +25,23 @@ run=$(mktemp -d)
 pids=
 trap 'kill $pids 2>/dev/null || true; rm -rf "$run"' EXIT
 for n in 0 1; do
-  "$work/card" --socket "$run/card$n" --memory "${MEMORY:-1024}" --sram "${SRAM:-32768}" \
-    --bus "$run/bus" ${FIRMWARE:+--firmware "$FIRMWARE"} &
+  if [ -z "${FIRMWARE+set}" ]; then
+    flash=${FLASH:-$run/flash}$n
+    [ -e "$flash" ] || cp "$work/flash.bin" "$flash"
+    program="--rom $work/rom.elf --flash $flash"
+  else
+    program=${FIRMWARE:+--firmware $FIRMWARE}
+  fi
+  # shellcheck disable=SC2086
+  "$work/card" --socket "$run/card$n" --memory "${MEMORY:-1024}" ${SRAM:+--sram "$SRAM"} ${PINS:+--pins "$PINS"} ${TRACE:+--trace "$TRACE$n"} \
+    --bus "$run/bus" $program &
   pids="$pids $!"
 done
 for n in 0 1; do
-  while [ ! -S "$run/card$n" ]; do sleep 0.05; done
+  while [ ! -S "$run/card$n" ]; do      # there once the firmware has let PCIe start
+    for p in $pids; do kill -0 "$p" 2>/dev/null || { echo "a card has stopped" >&2; exit 1; }; done
+    sleep 0.05
+  done
 done
 
 # The command to run, quoted so that the shell in the virtual machine sees the same words.
