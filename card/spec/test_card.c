@@ -42,7 +42,7 @@ static void check_layout(void) {
 
 static void check_one_card(void) {
   const uint64_t memory = 64ull << 30;
-  struct card card = after_reset(memory, 128);
+  struct card card = after_reset(memory, 128, 32768);
   card.interrupt_enable = true;
   card.log2_entries = 4;
   const struct command copy = decode(&(ts_command){
@@ -54,6 +54,9 @@ static void check_one_card(void) {
       .op = TS_CMD_SEARCH, .k = 128, .bytes = 1536, .query_count = 1, .segment_count = 1});
   const struct command k_too_large = decode(&(ts_command){
       .op = TS_CMD_SEARCH, .k = 129, .bytes = 1536, .query_count = 1, .segment_count = 1});
+
+  const struct command longest_row = decode(&(ts_command){.op = TS_CMD_SEARCH, .k = 1, .bytes = 32768});
+  const struct command row_too_long = decode(&(ts_command){.op = TS_CMD_SEARCH, .k = 1, .bytes = 32770});
 
   // The card may be turned on early, but runs nothing before it is ready.
   EXPECT(read_memory_size(card) == 0);
@@ -68,8 +71,10 @@ static void check_one_card(void) {
   card = write_tail(card, 2);
   card = start_command(card, copy);
   EXPECT(card.busy && card.head == 0 && !can_start(card));
+  EXPECT(add_progress(card, 3).progress == 3);
   card = finish_command(card, copy, E_none);
   EXPECT(!card.busy && card.head == 1 && !card.interrupt);
+  EXPECT(add_progress(card, 3).progress == 0);
   card = finish_command(start_command(card, signal), signal, E_none);
   EXPECT(card.head == 2 && card.interrupt && !can_start(card));
 
@@ -90,12 +95,16 @@ static void check_one_card(void) {
 
   EXPECT(check_command(card, search) == E_none);
   EXPECT(check_command(card, k_too_large) == E_bad_command);
+  EXPECT(check_command(card, longest_row) == E_none);
+  EXPECT(check_command(card, row_too_long) == E_bad_command);
   EXPECT(check_item(card, 1536, 0, 1, 768) == SCORE);
   EXPECT(check_item(card, 1536, memory, 1, 512) == SKIP);
   EXPECT(check_item(card, 1536, memory - 1535, 1, 768) == BAD_ADDRESS);
-  EXPECT(check_segment(card, memory - 32, 0, 2) == E_none);
-  EXPECT(check_segment(card, memory - 32, 0, 3) == E_bad_card_address);
-  EXPECT(check_segment(card, 0, memory - 15, 2) == E_bad_card_address);
+  EXPECT(check_segment(card, memory - 32, 0, 2, 0) == E_none);
+  EXPECT(check_segment(card, memory - 32, 0, 3, 0) == E_bad_card_address);
+  EXPECT(check_segment(card, 0, memory - 15, 2, 0) == E_bad_card_address);
+  EXPECT(check_segment(card, 0, 0, 2, 0xfffffffe) == E_none);
+  EXPECT(check_segment(card, 0, 0, 3, 0xfffffffe) == E_bad_command);
   EXPECT(check_filter(card, 0, 0xffffffff) == E_none);
   EXPECT(check_filter(card, memory - 8, 63) == E_none);
   EXPECT(check_filter(card, memory - 8, 64) == E_bad_card_address);
@@ -110,7 +119,7 @@ static void check_one_card(void) {
 
 static void check_inside(void) {
   const uint64_t memory = 64ull << 30;
-  struct inner_queue q = {.c = after_reset(memory, 128)};
+  struct inner_queue q = {.c = after_reset(memory, 128, 32768)};
   for (int step = 0; step < 4; step++) q.c = start_up_step(q.c, true);
   q.c = write_tail(write_enable(q.c, true), 2);
 

@@ -20,6 +20,8 @@ struct ts_ioctl_info {
 	__u64 window_bytes;		/* card memory that other devices can reach */
 	__u32 tile_buffer_bytes;
 	__u32 direct_copy;		/* 1 if COPY takes a dma-buf */
+	__u32 max_row_bytes;		/* the longest row of a SEARCH */
+	__u32 pad;
 };
 
 struct ts_ioctl_memory {

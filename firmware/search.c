@@ -12,7 +12,7 @@
 #include "../include/tsearch_tile.h"
 #include "rules.h"
 
-enum { TABLE_ITEMS = 1024, ALIGN = 128 };
+enum { TABLE_ITEMS = 1024, ALIGN = SRAM_ALIGN };
 
 typedef struct { uint64_t row; uint32_t rows, width; } item_entry;   // the same as ts_item
 
@@ -44,6 +44,7 @@ typedef struct {               // at the start of the unit's free SRAM
   one_query *queries;
   uint32_t query_count;        // in this pass
 } work;
+const uint32_t search_fixed_bytes = (sizeof(work) + ALIGN - 1) / ALIGN * ALIGN;
 
 // ---- reading card memory ----
 
@@ -85,6 +86,7 @@ static int score_in_pieces(work *s, char *space, one_query *q, const item_entry 
       if ((error = fetch(s, piece, item->row + done * row_bytes, n * row_bytes))) return error;
       float f = ts_sum(0, ts_best(&one, 0, (const _Float16 *)piece, n), 1);
       if (f > best) best = f;
+      report_progress();
     }
     sum += best;
   }
@@ -104,6 +106,7 @@ static void score_tile(work *s, tile *t) {
     for (uint32_t j = 0; j < q->together; j++)
       merge(s, q[j].best, s->top + j * s->c->k, t->number);
   }
+  if (t->count) report_progress();
   t->count = 0;
 }
 
@@ -178,8 +181,7 @@ static int scan(work *s) {
   for (uint32_t g = 0; g < s->c->segment_count; g++) {
     ts_segment seg;
     if ((error = fetch(s, &seg, s->c->segments + g * sizeof seg, sizeof seg))) return error;
-    if ((error = (int)rule_check_segment(&s->limits, seg.items, seg.ids, seg.count))) return error;
-    if (seg.count > ~seg.first_id + 1ull) return TS_ERROR_CODE_BAD_COMMAND;   // numbers wrap round
+    if ((error = (int)rule_check_segment(&s->limits, seg.items, seg.ids, seg.count, seg.first_id))) return error;
     uint32_t part = (uint32_t)(((uint64_t)seg.count + UNITS - 1) / UNITS);
     if (part > TABLE_ITEMS) part = TABLE_ITEMS;
     for (uint32_t at = 0, n; at < seg.count; at += n) {
@@ -245,25 +247,19 @@ int search_job(uint32_t unit) {
   uint64_t free;
   char *start = unit_sram(unit, &free);
   work *s = (work *)start;
-  uint64_t fixed = (sizeof(work) + ALIGN - 1) / ALIGN * ALIGN;
   s->c = c;
   s->unit = unit;
   s->width = (uint32_t)(c->bytes / 2);
   s->limits.memory_bytes = pass.memory_bytes;
   s->next_tile = s->next_part = 0;
   s->tiles[0].count = s->tiles[1].count = 0;
-  s->pack_bytes = free / 4 / ALIGN * ALIGN;
-  s->list_bytes = free / 8 / ALIGN * ALIGN;
-  s->tile_bytes = (free - fixed - s->pack_bytes - s->list_bytes) / 2 / ALIGN * ALIGN;
-  s->pack = start + fixed;
+  s->pack_bytes = search_pack_bytes(free);
+  s->list_bytes = search_list_bytes(free);
+  s->tile_bytes = search_tile_bytes(free);
+  s->pack = start + search_fixed_bytes;
   s->lists = s->pack + s->pack_bytes;
   s->tiles[0].rows = s->lists + s->list_bytes;
   s->tiles[1].rows = s->tiles[0].rows + s->tile_bytes;
-  // score_in_pieces() needs one query row, eight times that for its packed form, and one
-  // item row at the same time.
-  if (c->bytes / 2 > UINT32_MAX || c->bytes > s->tile_bytes / 16 ||
-      2 * ts_query_elements(1, s->width) > s->tile_bytes / 2)
-    return TS_ERROR_CODE_BAD_COMMAND;
 
   uint64_t row = pass.first_row;
   int error = load_queries(s, pass.first_query, &row);

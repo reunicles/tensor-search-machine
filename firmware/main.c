@@ -47,7 +47,7 @@ static void start_up(uint64_t from) {
   if (!linked) fail("PCIe");
   if (!chip_start_clocks(&khz)) fail("clocks");
   if (!chip_start_memory(&memory)) fail("memory");
-  card = (queue){.ready = 1, .max_k = MAX_K, .memory_bytes = memory};
+  card = (queue){.ready = 1, .max_k = MAX_K, .max_row = search_max_row(), .memory_bytes = memory};
   if (window > memory) window = memory;
   device_write(TS_QUEUE_MEMORY_SIZE, memory);
   device_write(TS_QUEUE_SIZES, device_read(TS_QUEUE_SRAM_BYTES) >> 10 |
@@ -59,6 +59,7 @@ static void start_up(uint64_t from) {
   device_write(TS_QUEUE_CLOCK, khz);
   device_write(TS_QUEUE_PLATFORM, support_platform);
   device_write(TS_QUEUE_CARD_WINDOW, window);
+  device_write(TS_QUEUE_MAX_ROW, card.max_row);
   device_write(TS_QUEUE_READY, 1);
   pins_write(PIN_ALIVE | PIN_FAULT, PIN_ALIVE);
   log_line("ready: %u MB, %u search units at %u MHz", memory >> 20, (uint64_t)UNITS, (uint64_t)khz / 1000);

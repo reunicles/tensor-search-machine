@@ -51,8 +51,22 @@ function a_failed_start_never_becomes_ready(c : card, worked : bool) -> bool =
 // Once a segment has passed its check, every entry of its two tables is in card memory.
 $property
 function segment_tables_stay_in_card_memory(c : card, items : bits(64), ids : bits(64),
-                                            count : bits(32), i : bits(32)) -> bool =
-  check_segment(c, items, ids, count) != E_none | unsigned(i) >= unsigned(count)
+                                            count : bits(32), first_id : bits(32),
+                                            i : bits(32)) -> bool =
+  check_segment(c, items, ids, count, first_id) != E_none | unsigned(i) >= unsigned(count)
   | (unsigned(items) + unsigned(i) * 16 + 16 <= unsigned(c.memory_size)
      & (ids == 0x0000000000000000
         | unsigned(ids) + unsigned(i) * 8 + 8 <= unsigned(c.memory_size)))
+
+// first_id + i, with the 32 bits that the hardware has, is never the number of an earlier item.
+$property
+function item_numbers_never_wrap(c : card, items : bits(64), ids : bits(64), count : bits(32),
+                                 first_id : bits(32), i : bits(32)) -> bool =
+  check_segment(c, items, ids, count, first_id) != E_none | unsigned(i) >= unsigned(count)
+  | unsigned(first_id + i) == unsigned(first_id) + unsigned(i)
+
+// The sizes that the driver reads are the ones that the card keeps to.
+$property
+function a_search_fits_the_card(c : card, cmd : command) -> bool =
+  not_bool(starts(c, cmd)) | cmd.op != 0x0002
+  | (unsigned(cmd.k) <= unsigned(c.max_k) & unsigned(cmd.bytes) <= unsigned(c.max_row))

@@ -1,6 +1,6 @@
 # The chip's functional spec
 
-**Status: draft 0.1, for review.** The register files, the C headers and the rules below exist and
+**Status: draft 0.2, for review.** The register files, the C headers and the rules below exist and
 are checked. There is no RTL yet.
 
 This is everything that software and firmware need to know about the chip, in files that
@@ -21,7 +21,7 @@ with drawings, worked examples, numbered rules and a chapter for when something 
 | What the driver sees happen | [`card/spec/card.sail`](../card/spec/card.sail) | C and SystemVerilog |
 | What the firmware sees happen | [`card/spec/chip.sail`](../card/spec/chip.sail) | C |
 
-[`card/spec/check.sh`](../card/spec/check.sh) checks all of it in about 15 seconds. It proves 21
+[`card/spec/check.sh`](../card/spec/check.sh) checks all of it in about 15 seconds. It proves 23
 rules for every possible state. Four of them say that the two views fit together: whatever the
 firmware does with its registers, the driver sees what its own spec promises.
 
@@ -155,6 +155,7 @@ supplier's simulation models.
 |---|---|
 | Registers in `clock_setup`, `pcie_setup` and `dram_setup` for the chip | A supplier. Their manuals come under a confidentiality agreement, so these files cannot be in this public repository |
 | Which open source core to build on | A comparison before the RTL starts |
-| Whether the boot ROM checks a signature, and how JTAG is locked | A decision before the chip is made. Both need fuses, which are not in this spec |
+| How JTAG is locked | A decision before the chip is made. It needs fuses, which are not in this spec |
+| Signed firmware | Not now: the boot ROM only finds damage, with a checksum. A signature check can still be added until the chip is made. It would need fuses too |
 | PCI vendor number and JTAG manufacturer number | PCI-SIG and JEDEC. Stand-ins are in `chip.toml` |
 | Factory test: scan, SRAM self-test and repair | The 12nm library and its tools |

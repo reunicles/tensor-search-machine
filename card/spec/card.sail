@@ -31,18 +31,20 @@ struct card = {
   interrupt : bool,         // the card has raised an interrupt
   memory_size : bits(64),
   max_k : bits(16),
+  max_row : bits(32),       // in bytes
+  progress : bits(32),      // grows while a search works, and wraps at 2^32
 }
 
-function after_reset(memory_size : bits(64), max_k : bits(16)) -> card = struct {
+function after_reset(memory_size : bits(64), max_k : bits(16), max_row : bits(32)) -> card = struct {
   stage = RESET, enable = false, busy = false, error = 0x00, head = 0x00000000,
   tail = 0x00000000, log2_entries = 0b00000, interrupt_enable = false, interrupt = false,
-  memory_size = memory_size, max_k = max_k,
+  memory_size = memory_size, max_k = max_k, max_row = max_row, progress = 0x00000000,
 }
 
 // A PCIe function reset clears the registers and drops the running command. The card stays
 // ready, and its memory keeps its contents.
 function function_reset(c : card) -> card =
-  { after_reset(c.memory_size, c.max_k) with stage = c.stage }
+  { after_reset(c.memory_size, c.max_k, c.max_row) with stage = c.stage }
 
 // ---- Start-up ----
 
@@ -85,7 +87,8 @@ function check_copy(c : card, cmd : command) -> error =
 // check_segment, check_filter and check_item while the search runs.
 function check_search(c : card, cmd : command) -> error =
   if cmd.flags != 0x0000 | cmd.k == 0x00000000 | unsigned(cmd.k) > unsigned(c.max_k)
-   | cmd.bytes == 0x0000000000000000 | cmd.bytes[0 .. 0] == 0b1 then E_bad_command
+   | cmd.bytes == 0x0000000000000000 | cmd.bytes[0 .. 0] == 0b1
+   | unsigned(cmd.bytes) > unsigned(c.max_row) then E_bad_command
   else if cmd.query_count == 0x00000000 then E_none
   else if in_card_memory(c, cmd.query_rows, unsigned(cmd.query_count) * 4)
         & in_card_memory(c, cmd.target, unsigned(cmd.query_count) * unsigned(cmd.k) * 12)
@@ -102,9 +105,11 @@ function check_command(c : card, cmd : command) -> error = match decode_operatio
 // ---- While a search runs ----
 
 // The item table and the id table of a segment, checked whole when the search reaches the
-// segment. ids is 0 if the caller has no ids of its own.
-function check_segment(c : card, items : bits(64), ids : bits(64), count : bits(32)) -> error =
-  if in_card_memory(c, items, unsigned(count) * 16)
+// segment. ids is 0 if the caller has no ids of its own. The items' numbers may not wrap.
+function check_segment(c : card, items : bits(64), ids : bits(64), count : bits(32),
+                       first_id : bits(32)) -> error =
+  if unsigned(first_id) + unsigned(count) > 4294967296 then E_bad_command
+  else if in_card_memory(c, items, unsigned(count) * 16)
    & (ids == 0x0000000000000000 | in_card_memory(c, ids, unsigned(count) * 8))
   then E_none else E_bad_card_address
 
@@ -116,6 +121,10 @@ function check_filter(c : card, allowed : bits(64), number : bits(32)) -> error 
     let word = unsigned(allowed) + unsigned(number[31 .. 5]) * 4;
     if word + 4 <= unsigned(c.memory_size) then E_none else E_bad_card_address
   }
+
+// A search unit reports that it scored a tile, or a piece of a large item.
+function add_progress(c : card, steps : bits(32)) -> card =
+  if c.busy then { c with progress = c.progress + steps } else c
 
 enum item_action = { SCORE, SKIP, BAD_ADDRESS }
 

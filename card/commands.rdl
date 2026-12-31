@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// Layout of the 64-byte commands that the driver writes into the card's queue. Draft 0.4.
+// Layout of the 64-byte commands that the driver writes into the card's queue. Draft 0.5.
 // card/spec/generate.py turns this file into card/command.h and the Sail types. Little-endian.
 enum ts_command_op {
   COPY = 1 { desc = "Copy bytes between card memory, host memory and other PCIe devices"; };
@@ -26,7 +26,7 @@ addrmap ts_command {
         field {} target[63:0]; } target @ 0x08;
   reg { name = "COPY: from.  SEARCH: query rows, back to back in card memory.  SIGNAL: value";
         field {} source[63:0]; } source @ 0x10;
-  reg { name = "COPY: number of bytes.  SEARCH: bytes in one row, twice the row width"; field {} bytes[63:0]; } bytes @ 0x18;
+  reg { name = "COPY: number of bytes.  SEARCH: bytes in one row, twice the row width, at most max_row"; field {} bytes[63:0]; } bytes @ 0x18;
   reg { name = "SEARCH: card address of the ts_segment list"; field {} segments[63:0]; } segments @ 0x20;
   reg { regwidth = 32; name = "SEARCH: number of segments"; field {} segment_count[31:0]; } segment_count @ 0x28;
   reg { regwidth = 32; name = "SEARCH: number of queries"; field {} query_count[31:0]; } query_count @ 0x2C;
@@ -49,5 +49,6 @@ addrmap ts_segment {
   reg { name = "Card address of the caller's id (i64) of each item, or 0"; field {} ids[63:0]; } ids @ 0x08;
   reg { regwidth = 32; name = "Number of items"; field {} count[31:0]; } count @ 0x10;
   reg { regwidth = 32; name = "The item at position i has number first_id + i";
+        desc = "The numbers may not pass 2^32 - 1. If they do, the search fails with bad_command.";
         field {} first_id[31:0]; } first_id @ 0x14;
 };

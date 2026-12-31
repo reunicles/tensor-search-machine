@@ -34,7 +34,7 @@ These are sources. `card/spec/generate.py` makes the C headers, two Sail files a
 [the register manual](registers.md) from them, so C code and the Sail spec cannot disagree
 about a layout.
 
-`check.sh` takes about 15 seconds and does five things:
+`check.sh` takes about 15 seconds and does six things:
 
 1. It fails if a generated file is out of date.
 2. It **proves** the rules in `card/spec/properties.sail` and `chip_properties.sail` for every possible state and
@@ -45,6 +45,7 @@ about a layout.
 4. It turns the rules into SystemVerilog, which can sit beside the RTL in simulation and
    check each step.
 5. It turns all our registers into SystemVerilog, and a Verilog tool reads the result.
+6. It tests the [trace reader](../card/trace/README.md).
 
 Speed is not in the spec. The timing model below predicts it.
 
@@ -64,7 +65,7 @@ finished chip, so the software is ready before the chip arrives.
 
 - **The registers are the contract.** Every card has the ones in `card/registers.rdl` and
   takes the commands in `card/command.h`. The driver waits for the `ready` bit, then reads
-  the number of search units, the largest k, the memory size and the features.
+  the number of search units, the largest k, the longest row, the memory size and the features.
 - **Each card sets itself up.** Starting the clocks and training the DRAM is the job of the
   card's own firmware, before it reports `ready`. The host driver never does it.
 - **The driver uses our own DMA engine everywhere.** It does not use the one in the AWS
@@ -78,7 +79,7 @@ finished chip, so the software is ready before the chip arrives.
 
 | Runs on | How the driver reaches it | What it proves |
 |---|---|---|
-| Simulated card in QEMU | Simulated PCIe | Driver, library and error handling, on every change |
+| [Simulated card in QEMU](../sim/README.md) | Simulated PCIe | Driver, library and error handling, on every change |
 | AWS F2 | PCIe | The same driver on real PCIe |
 | Alveo V80 | PCIe | Direct transfers with a GPU and a network card |
 | Our own card | PCIe | DDR5 and full speed |

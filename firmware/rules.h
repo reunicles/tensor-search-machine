@@ -13,6 +13,8 @@ typedef struct {
   int ready, enable, busy, interrupt_enable;
   int interrupt;               // the card wants to raise an interrupt
   uint32_t error, head, tail, log2_entries, max_k;
+  uint32_t max_row;            // in bytes
+  uint32_t progress;           // grows while a search works, and wraps
   uint64_t memory_bytes;
 } queue;
 
@@ -31,7 +33,8 @@ static inline uint32_t rule_check_command(const queue *q, const ts_command *c) {
            (c->flags & TS_TARGET_IS_PCIE || rule_in_memory(q, c->target, c->bytes))
            ? 0 : TS_ERROR_CODE_BAD_CARD_ADDRESS;
   case TS_CMD_SEARCH:
-    if (c->flags || !c->k || c->k > q->max_k || !c->bytes || c->bytes % 2)
+    if (c->flags || !c->k || c->k > q->max_k || !c->bytes || c->bytes % 2 ||
+        c->bytes > q->max_row)
       return TS_ERROR_CODE_BAD_COMMAND;
     if (!c->query_count) return 0;
     return rule_in_memory(q, c->query_rows, (unsigned __int128)c->query_count * 4) &&
@@ -45,7 +48,8 @@ static inline uint32_t rule_check_command(const queue *q, const ts_command *c) {
 }
 
 static inline uint32_t rule_check_segment(const queue *q, uint64_t items, uint64_t ids,
-                                          uint32_t count) {
+                                          uint32_t count, uint32_t first_id) {
+  if ((uint64_t)first_id + count > 1ull << 32) return TS_ERROR_CODE_BAD_COMMAND;   // numbers wrap round
   return rule_in_memory(q, items, (uint64_t)count * 16) &&
          (!ids || rule_in_memory(q, ids, (uint64_t)count * 8)) ? 0 : TS_ERROR_CODE_BAD_CARD_ADDRESS;
 }
@@ -88,10 +92,14 @@ static inline void rule_finish_command(queue *q, const ts_command *c, uint32_t e
   q->head++;
   q->interrupt |= q->interrupt_enable && c->op == TS_CMD_SIGNAL;
 }
+static inline void rule_add_progress(queue *q, uint32_t steps) {
+  if (q->busy) q->progress += steps;
+}
 static inline void rule_reset_units(queue *q) {
   if (q->busy) rule_stop(q, TS_ERROR_CODE_UNIT_RESET);
 }
 static inline void rule_function_reset(queue *q) {
-  *q = (queue){.ready = q->ready, .max_k = q->max_k, .memory_bytes = q->memory_bytes};
+  *q = (queue){.ready = q->ready, .max_k = q->max_k, .max_row = q->max_row,
+               .memory_bytes = q->memory_bytes};
 }
 #endif

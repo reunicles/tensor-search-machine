@@ -174,11 +174,12 @@ static int search_slice(double until) {
 
   for (; at.segment < c->segment_count && qrows; at.segment++, at.done = 0) {
     ts_segment s = segments[at.segment];
-    if (rule_check_segment(&card.inner.q, s.items, s.ids, s.count)) return BAD_ADDRESS;
+    if (rule_check_segment(&card.inner.q, s.items, s.ids, s.count, s.first_id)) return BAD_ADDRESS;
     item_entry *items = (item_entry *)(card.memory + s.items);
     int64_t *ids = s.ids ? (int64_t *)(card.memory + s.ids) : NULL;
     for (; at.done < s.count; at.done++) {
       if (now() > until) return 0;
+      rule_add_progress(&card.inner.q, 1);
       uint64_t i = at.done, number = s.first_id + i;
       if (c->allowed) {
         if (rule_check_filter(&card.inner.q, c->allowed, number)) return BAD_ADDRESS;
@@ -249,7 +250,7 @@ static void run_slice(void) {
     if (!card.inner.q.busy) return;
   }
   if (fault_hits(TS_FAULT_HANG, TS_FAULT_SEARCH_HANG) || card.fault == TS_FAULT_STUCK ||
-      begin < card.start_at) {
+      fault_hits(UINT32_MAX, TS_FAULT_FIRMWARE_HANG) || begin < card.start_at) {
     usleep(200);
     return;
   }
@@ -303,6 +304,8 @@ static uint64_t read_register(uint32_t offset) {
   case TS_REG_CLOCK: return 1000000;               // a cycle is a nanosecond here
   case TS_REG_PLATFORM: return 1;
   case TS_REG_CARD_WINDOW: return card.window_bytes;
+  case TS_REG_PROGRESS: return card.inner.q.progress;
+  case TS_REG_MAX_ROW: return card.inner.q.ready ? card.inner.q.max_row : 0;
   case TS_REG_CYCLES_BUSY: return card.busy_ns;
   case TS_FAULT_KIND: return card.fault;
   case TS_FAULT_LOST_BASE: return card.lost_base;
@@ -449,6 +452,7 @@ int main(int argc, char **argv) {
     return 2;
   }
   card.inner.q.max_k = MAX_K;
+  card.inner.q.max_row = UINT32_MAX - 1;      // the firmware sets its own
   card.inner.q.memory_bytes = memory_mb << 20;
   card.window_bytes = (window_mb ? window_mb : memory_mb) << 20;
   int fd = memfd_create("card memory", 0);

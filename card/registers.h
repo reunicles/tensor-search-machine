@@ -9,7 +9,7 @@
 #define TS_ID_MAGIC_VALUE                            0x54534331
 #define TS_ID_MINOR_SHIFT                            32
 #define TS_ID_MINOR_MASK                             0xffff00000000ull
-#define TS_ID_MINOR_VALUE                            0x4
+#define TS_ID_MINOR_VALUE                            0x5
 #define TS_ID_MAJOR_SHIFT                            48
 #define TS_ID_MAJOR_MASK                             0xffff000000000000ull
 #define TS_ID_MAJOR_VALUE                            0x0
@@ -78,6 +78,12 @@
 #define TS_REG_CYCLES_BUSY                           0x80
 #define TS_REG_CYCLES_WAITING_FOR_DRAM               0x88
 #define TS_REG_CYCLES_WAITING_FOR_MULTIPLIERS        0x90
+#define TS_REG_PROGRESS                              0x98
+#define TS_PROGRESS_COUNT_SHIFT                      0
+#define TS_PROGRESS_COUNT_MASK                       0xffffffffull
+#define TS_REG_MAX_ROW                               0xa0
+#define TS_MAX_ROW_BYTES_SHIFT                       0
+#define TS_MAX_ROW_BYTES_MASK                        0xffffffffull
 
 #define TS_ERROR_CODE_NONE                           0
 #define TS_ERROR_CODE_BAD_COMMAND                    1

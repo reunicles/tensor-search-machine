@@ -103,7 +103,7 @@ tsStatus tsDeviceOpen(int ordinal, tsDevice *out) {
   if (!e && i.interface_version >> 16 != TS_INTERFACE_VERSION >> 16) e = TS_ERROR_NOT_SUPPORTED;
   if (e) { tsDeviceClose(dev); return e; }
   dev->info = (tsDeviceInfo){i.interface_version, i.search_units, i.multipliers, i.max_k,
-                             i.memory_bytes, i.tile_buffer_bytes, i.direct_copy};
+                             i.memory_bytes, i.tile_buffer_bytes, i.direct_copy, i.max_row_bytes / 2};
   *out = dev;
   return TS_OK;
 }
@@ -394,7 +394,8 @@ tsStatus tsEventWait(tsEvent v) {
 
 tsStatus tsIndexCreate(tsDevice dev, const tsIndexParams *p, tsIndex *out) {
   if (!dev || !p || !out || !p->width) return TS_ERROR_INVALID;
-  if (p->kind != TS_INDEX_EXACT || p->format != TS_FP16 || p->metric != TS_MAXSIM)
+  if (p->kind != TS_INDEX_EXACT || p->format != TS_FP16 || p->metric != TS_MAXSIM ||
+      p->width > dev->info.max_width)
     return TS_ERROR_NOT_SUPPORTED;
   tsIndex x = calloc(1, sizeof *x);
   if (!x) return TS_ERROR_OUT_OF_MEMORY;

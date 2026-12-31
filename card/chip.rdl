@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-2-Clause
-// The chip's inner registers: what its own firmware uses, and the host never sees. Draft 0.1.
+// The chip's inner registers: what its own firmware uses, and the host never sees. Draft 0.2.
 //
 // registers.rdl has the registers that the driver uses. These are the blocks we write. The
 // UART, pins, flash and I2C/I3C blocks are open source, and their register files are in
@@ -52,8 +52,9 @@ addrmap ts_queue #(longint unsigned UNITS = 2, longint unsigned SRAM_BYTES = 209
   reg { name = "Clock of the search units in kHz, for the driver"; field {} khz[31:0] = 0; } clock @ 0x60;
   reg { name = "Kind of card, for the driver"; field {} platform[7:0] = 0; } platform @ 0x68;
   reg { name = "Size of the PCIe window onto card memory, for the driver"; field {} bytes[63:0] = 0; } card_window @ 0x70;
-  reg { name = "The seven registers above are filled in";
-        desc = "The driver reads them as 0 until this is 1. The firmware changes none of them afterwards.";
+  reg { name = "The registers for the driver are filled in";
+        desc = "These are 0x40 to 0x70 and max_row. The driver reads them as 0 until this is 1. The firmware
+                changes none of them afterwards.";
         field {} ready[0:0] = 0; } ready @ 0x78;
 
   regfile {
@@ -76,6 +77,13 @@ addrmap ts_queue #(longint unsigned UNITS = 2, longint unsigned SRAM_BYTES = 209
   reg { name = "Where the boot ROM sends the search units' cores";
         desc = "0 after a reset: they wait in the ROM.";
         field {} address[63:0] = 0; } start @ 0xd0;
+  reg { name = "Longest row that a search can score, in bytes, for the driver"; field {} bytes[31:0] = 0; } max_row @ 0xd8;
+  reg { name = "Report work done, for the driver";
+        desc = "Adds the value to the driver's progress register. Each search unit writes 1 here after
+                every tile, or piece of a large item, and core 0 after each segment while it writes the
+                results. Writes from several cores at once all count. Does
+                nothing if no command runs.";
+        field { sw = w; swmod; } add[31:0] = 0; } progress @ 0xe0;
 };
 
 addrmap ts_engine {

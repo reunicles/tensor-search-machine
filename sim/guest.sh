@@ -11,7 +11,7 @@ mount -t tmpfs tmp /tmp
 cd "$1"
 export TS_LIBRARY=$1/work/sim/libtensor_search.so TS_REFERENCE=$1/work/sim/libreference.so
 export TS_MODULE=$1/work/sim/tensor_search.ko
-busybox insmod "$TS_MODULE" timeout_ms=2000
+busybox insmod "$TS_MODULE" timeout_ms=5000
 for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   [ -c /dev/tensor_search1 ] && break
   sleep 0.5
