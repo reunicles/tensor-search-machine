@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // The lab monitor: tests one part of the card at a time, typed over the UART. It replaces
-// main.c on core 0. Core 1 runs the same search.c. It uses no PCIe link, so the card can lie
-// on a desk with only its power and the USB cable.
+// main.c on core 0. The search units run the same search.c, and ddr.c. It uses no PCIe link, so
+// the card can lie on a desk with only its power and the USB cable.
 //
 // Every test ends with one line that starts with "pass", "FAIL" or "skip", for the lab's test
 // runner. A wrong address in read or write does not end the monitor.
-#include <riscv_vector.h>
 #include "base.h"
-#include "../card/registers.h"
+#include "chip.h"
+#include "ddr.h"
 #include "image.h"
+#include "recorder.h"
+#include "search.h"
 #include "slow.h"
 #include "support.h"
 
-ts_command search_command;
 static uint64_t memory_bytes;             // 0 until card memory has started
 
 #define MB (1ull << 20)
@@ -28,22 +29,13 @@ static int same(const char *a, const char *b) {
   return *a == *b;
 }
 static int start_memory(void) {
-  if (!memory_bytes) {
-    uint64_t bytes;
-    if (!support_start_memory(&bytes)) return 0;
-    memory_bytes = bytes;
-    device_write(FACT_MEMORY_SIZE, bytes);
-  }
-  return 1;
+  return memory_bytes || chip_start_memory(&memory_bytes);
 }
-static int engine_finish(uint64_t engine) {
+static int copy(uint64_t to, uint64_t from, uint64_t bytes) {
   uint64_t status;
-  while ((status = device_read(engine + ENGINE_STATUS)) == ENGINE_BUSY) wait_for_event();
-  return status == ENGINE_OK;
-}
-static int copy(uint64_t engine, uint64_t to, uint64_t from, uint64_t bytes) {
-  engine_start(engine, to, from, bytes, 0);
-  return engine_finish(engine);
+  engine_start(TS_MAP_DMA, to, from, bytes, 0);
+  while ((status = device_read(TS_ENGINE_STATUS(TS_MAP_DMA))) == TS_ENGINE_STATUS_BUSY) wait_for_event();
+  return status == TS_ENGINE_STATUS_OK;
 }
 
 // ---- the tests: each returns "" if it passed, or a word on what failed ----
@@ -63,27 +55,31 @@ static int check(volatile uint64_t *at, uint64_t want) {
 static const char *test_sram(uint64_t argument) {
   (void)argument;
   volatile uint64_t *a = (uint64_t *)image_end;
-  uint64_t n = (TS_MAP_SRAM + device_read(SYSTEM_SRAM_BYTES) - (uint64_t)a) / 8;
-  for (int background = 0; background < 2; background++) {
+  uint64_t n = (TS_MAP_SRAM + UNITS * device_read(TS_QUEUE_SRAM_BYTES) - (uint64_t)a) / 8;
+  const char *wrong = "";
+  for (int background = 0; background < 2 && !*wrong; background++) {
     uint64_t zero = background ? 0x5555555555555555 : 0, one = ~zero;
+    wrong = "memory";
     for (uint64_t i = 0; i < n; i++) a[i] = zero;
-    for (uint64_t i = 0; i < n; i++) { if (!check(&a[i], zero)) return "memory"; a[i] = one; }
-    for (uint64_t i = 0; i < n; i++) { if (!check(&a[i], one)) return "memory"; a[i] = zero; }
-    for (uint64_t i = n; i--;) { if (!check(&a[i], zero)) return "memory"; a[i] = one; }
-    for (uint64_t i = n; i--;) { if (!check(&a[i], one)) return "memory"; a[i] = zero; }
-    for (uint64_t i = 0; i < n; i++) if (!check(&a[i], zero)) return "memory";
+    for (uint64_t i = 0; i < n; i++) { if (!check(&a[i], zero)) goto end; a[i] = one; }
+    for (uint64_t i = 0; i < n; i++) { if (!check(&a[i], one)) goto end; a[i] = zero; }
+    for (uint64_t i = n; i--;) { if (!check(&a[i], zero)) goto end; a[i] = one; }
+    for (uint64_t i = n; i--;) { if (!check(&a[i], one)) goto end; a[i] = zero; }
+    for (uint64_t i = 0; i < n; i++) if (!check(&a[i], zero)) goto end;
+    wrong = "";
   }
   log_line("%u KB beside the monitor, every bit", n * 8 >> 10);
-  return "";
+end:
+  chip_reset_units();                  // this went over their stacks too
+  return wrong;
 }
 
-// Writes a pattern with vector stores, then brings it back with the streamer, which is the
-// path that searches use, and compares it in SRAM. Every 8 bytes hold their own address.
+// The units write a pattern with vector stores, then bring it back with their streamers, the
+// path that searches use, and compare it. See ddr.c.
 static const char *test_ddr(uint64_t megabytes) {
-  enum { PART = 65536, WORDS = PART / 8 };
   if (!start_memory()) return "start-up of the memory";
-  uint64_t bytes = megabytes && megabytes < memory_bytes / MB ? megabytes * MB : memory_bytes;
-  uint64_t *sram = (uint64_t *)image_end, begin = cycles(), errors = 0;
+  uint64_t begin = cycles(), before = chip_memory_errors();
+  ddr_bytes = megabytes && megabytes < memory_bytes / MB ? megabytes * MB : memory_bytes;
   // One word at every power of two first, so that a dead address line shows even in a short test.
   volatile uint64_t *m = card_pointer(0);
   m[0] = 0;
@@ -91,29 +87,20 @@ static const char *test_ddr(uint64_t megabytes) {
   for (uint64_t at = 8; at < memory_bytes; at *= 2) if (!check(&m[at / 8], at)) return "address lines";
   if (!check(m, 0)) return "address lines";
 
-  for (int turn = 0; turn < 2; turn++) {
-    uint64_t flip = turn ? ~0ull : 0;
-    for (uint64_t at = 0; at < bytes; at += 128) {
-      vuint64m1_t v = __riscv_vadd_vx_u64m1(__riscv_vsll_vx_u64m1(__riscv_vid_v_u64m1(16), 3, 16), at, 16);
-      __riscv_vse64_v_u64m1(card_pointer(at), __riscv_vxor_vx_u64m1(v, flip, 16), 16);
-    }
-    for (uint64_t at = 0; at < bytes; at += PART) {
-      if (!copy(STREAMER, (uint64_t)sram, TS_MAP_DRAM + at, PART)) return "the streamer";
-      for (uint64_t i = 0; i < WORDS; i += 128) {
-        vuint64m8_t v = __riscv_vadd_vx_u64m8(__riscv_vsll_vx_u64m8(__riscv_vid_v_u64m8(128), 3, 128),
-                                              at + 8 * i, 128);
-        vbool8_t bad = __riscv_vmsne_vv_u64m8_b8(__riscv_vxor_vx_u64m8(v, flip, 128),
-                                                 __riscv_vle64_v_u64m8(sram + i, 128), 128);
-        long first = __riscv_vfirst_m_b8(bad, 128);
-        if (first < 0) continue;
-        bad_address = TS_MAP_DRAM + at + 8 * (i + (uint64_t)first);
-        bad_bits = sram[i + (uint64_t)first] ^ (at + 8 * (i + (uint64_t)first)) ^ flip;
+  for (ddr_turn = 0; ddr_turn < DDR_TURNS; ddr_turn++) {
+    int error;
+    units_start(ddr_job);
+    while (!units_done(&error)) wait_for_event();
+    for (uint32_t u = 0; u < UNITS; u++)
+      if (ddr_wrong_bits[u]) {
+        bad_address = ddr_wrong_address[u];
+        bad_bits = ddr_wrong_bits[u];
         return "memory";
       }
-    }
+    if (error) return "a streamer";
   }
-  if (!support_memory_errors(&errors) || errors) return "errors that could not be corrected";
-  log_line("%u of %u MB in %u cycles", bytes / MB, memory_bytes / MB, cycles() - begin);
+  if (chip_memory_errors() != before) return "errors that could not be corrected";
+  log_line("%u of %u MB in %u cycles", ddr_bytes / MB, memory_bytes / MB, cycles() - begin);
   return "";
 }
 
@@ -126,7 +113,7 @@ static const char *test_copy(uint64_t argument) {
     uint32_t n = sizes[s], step = n > 8192 ? 61 : 1;      // of the large one, some bytes
     for (uint32_t i = 0; i < n; i += step) from[i] = (uint8_t)(i * 7 + s), to[i] = 0;
     to[-1] = to[n] = 0xa5;
-    if (!copy(DMA, (uint64_t)to, (uint64_t)from, n)) return "the DMA engine";
+    if (!copy((uint64_t)to, (uint64_t)from, n)) return "the DMA engine";
     for (uint32_t i = 0; i < n; i += step)
       if (to[i] != (uint8_t)(i * 7 + s)) {
         bad_address = (uint64_t)&to[i];
@@ -137,6 +124,10 @@ static const char *test_copy(uint64_t argument) {
   }
   return "";
 }
+
+enum { SEARCH_MOST_TICKS = 1000000000 };  // 10 s
+static uint64_t search_end;
+static int search_too_long(void) { return device_read(TS_TIMER_TIME) > search_end; }
 
 // Two numbers in each row, so the answer can be checked by hand:
 //   query rows (1, 0) and (0, 2)
@@ -166,18 +157,16 @@ static const char *test_search(uint64_t argument) {
   }
   ts_segment segment = {.items = ITEMS, .ids = IDS, .count = 4};
   copy_bytes(card_pointer(SEGMENT), &segment, sizeof segment);
-  search_command = (ts_command){.op = TS_CMD_SEARCH, .k = K, .target = RESULTS, .source = QUERY,
-                                .bytes = 4, .segments = SEGMENT, .segment_count = 1,
-                                .query_count = 1, .query_rows = QUERY_ROWS};
-  device_write(SEARCH_GO, 1);
-  uint64_t done, begin = cycles();
-  while (!(done = device_read(SEARCH_DONE))) {
-    if (cycles() - begin > 1000000000) {
-      support_reset_units();
-      return "no answer from the search unit";
-    }
+  ts_command command = {.op = TS_CMD_SEARCH, .k = K, .target = RESULTS, .source = QUERY,
+                        .bytes = 4, .segments = SEGMENT, .segment_count = 1,
+                        .query_count = 1, .query_rows = QUERY_ROWS};
+  search_end = device_read(TS_TIMER_TIME) + SEARCH_MOST_TICKS;
+  int error = run_search(&command, memory_bytes, search_too_long);
+  if (error == SEARCH_STOPPED) {
+    chip_reset_units();
+    return "no answer from the search units";
   }
-  if (done != 1) return "the search ended with an error";
+  if (error) return "the search ended with an error";
   int64_t *ids = card_pointer(RESULTS);
   float *scores = card_pointer(RESULTS + 8 * K);
   for (uint32_t i = 0; i < K; i++)
@@ -196,10 +185,10 @@ static const char *test_flash(uint64_t argument) {
   for (int from = FROM_MAIN; from <= FROM_MONITOR; from++) {
     image_header h;
     uint32_t place = flash_place(from), check = 0;
-    int good = support_flash_read(place, &h, sizeof h) && image_header_good(&h);
+    int good = flash_read(place, &h, sizeof h) && image_header_good(&h);
     for (uint32_t at = 0, n; good && at < h.bytes; at += n) {
       n = h.bytes - at < sizeof part ? h.bytes - at : (uint32_t)sizeof part;
-      good = support_flash_read(place + sizeof h + at, part, n);
+      good = flash_read(place + sizeof h + at, part, n);
       check = crc32(check, part, n);
     }
     good = good && check == h.check;
@@ -208,8 +197,8 @@ static const char *test_flash(uint64_t argument) {
   }
   for (uint32_t turn = 0; turn < 2; turn++) {
     for (uint32_t i = 0; i < sizeof part; i++) part[i] = (uint8_t)(i * 13 + (i >> 8)) ^ (turn ? 0xff : 0);
-    if (!support_flash_write(FLASH_SCRATCH, part, sizeof part) ||
-        !support_flash_read(FLASH_SCRATCH, back, sizeof back)) return "erase and write";
+    if (!flash_write(FLASH_SCRATCH, part, sizeof part) ||
+        !flash_read(FLASH_SCRATCH, back, sizeof back)) return "erase and write";
     for (uint32_t i = 0; i < sizeof part; i++) if (part[i] != back[i]) return "erase and write";
   }
   return bad ? "a damaged copy" : "";
@@ -231,17 +220,18 @@ static const char *test_pins(uint64_t argument) {
 static const char *test_sensors(uint64_t argument) {
   int celsius, millivolts;
   (void)argument;
-  if (!support_read_sensors(&celsius, &millivolts)) return "no answer";
+  if (!chip_read_sensors(&celsius, &millivolts)) return "no answer";
   log_line("%u C, %u mV", (uint64_t)celsius, (uint64_t)millivolts);
   return celsius > 0 && celsius < 95 ? "" : "temperature";
 }
 
 static const char *test_clock(uint64_t argument) {
-  uint32_t khz;
+  uint32_t khz, measured;
   (void)argument;
-  if (!support_start_clocks(&khz)) return "no lock";
-  log_line("set to %u MHz", (uint64_t)khz / 1000);
-  return "";
+  if (!chip_start_clocks(&khz)) return "no lock";
+  measured = device_read32(TS_SYSTEM_CLOCK_MEASURED);
+  log_line("set to %u kHz, measured %u kHz", (uint64_t)khz, (uint64_t)measured);
+  return measured > khz - khz / 100 && measured < khz + khz / 100 ? "" : "wrong speed";
 }
 
 // ---- the command line ----
@@ -251,7 +241,7 @@ static const struct {
   const char *(*run)(uint64_t);
 } tests[] = {
   {"pins", "needs a wire from trigger out to trigger in", test_pins},
-  {"clock", "starts the clock generator", test_clock},
+  {"clock", "starts the clock generator and measures it", test_clock},
   {"sensors", "temperature and voltage", test_sensors},
   {"flash", "checks the three programs, then writes the scratch sector", test_flash},
   {"sram", "every bit beside the monitor", test_sram},
@@ -269,14 +259,16 @@ static void run_test(uint32_t i, uint64_t argument) {
   else log_line("FAIL %s: %s", tests[i].name, wrong);
 }
 
-// Registers below the card's own ones are 32 bits wide, everything else is read as 64.
-static int is_32_bits(uint64_t address) { return address < TS_MAP_CARD_REGISTERS; }
+// Registers below the card's own ones are 32 bits wide, except the timer's. All else is read as 64.
+static int is_32_bits(uint64_t address) {
+  return address < TS_MAP_CARD_REGISTERS && address - TS_MAP_TIMER >= TS_MAP_TIMER_BYTES;
+}
 static uint64_t read_address(uint64_t address) {
-  return is_32_bits(address) ? *(volatile uint32_t *)address : *(volatile uint64_t *)address;
+  return is_32_bits(address) ? device_read32(address) : device_read(address);
 }
 static void write_address(uint64_t address, uint64_t value) {
-  if (is_32_bits(address)) *(volatile uint32_t *)address = (uint32_t)value;
-  else *(volatile uint64_t *)address = value;
+  if (is_32_bits(address)) device_write32(address, (uint32_t)value);
+  else device_write(address, value);
 }
 
 // Decimal, or hexadecimal after 0x.
@@ -311,6 +303,12 @@ static void run_line(char *line) {
     if (same(word[0], tests[i].name) && words <= 2) { run_test(i, value[1]); return; }
   if (same(word[0], "all")) {
     for (uint32_t i = 0; i < TESTS; i++) run_test(i, 16);
+  } else if (same(word[0], "trace") && words == 1) {
+    recorder_print();
+  } else if (same(word[0], "crash") && words == 1) {
+    if (!recorder_print_saved()) log_line("no crash is saved");
+  } else if (same(word[0], "forget") && words == 1) {
+    log_line(recorder_forget() ? "erased" : "FAIL: the flash");
   } else if (same(word[0], "read") && words >= 2) {
     uint64_t step = is_32_bits(value[1]) ? 4 : 8, n = words == 3 ? value[2] : 1;
     for (uint64_t i = 0; i < n; i++)
@@ -321,6 +319,8 @@ static void run_line(char *line) {
   } else {
     for (uint32_t i = 0; i < TESTS; i++) log_line("%s    %s", tests[i].name, tests[i].help);
     log_line("all    every test above, ddr with 16 MB");
+    log_line("trace    the last events in the chip, for recorder.py. Stops the recorder");
+    log_line("crash    the same for the crash saved in the flash. forget    erases it");
     log_line("read ADDRESS [COUNT], write ADDRESS VALUE    0x for hexadecimal");
   }
 }
@@ -355,6 +355,7 @@ void after_trap(uint64_t core) {
 
 int main(void) {
   slow_start();
-  log_line("tensor search lab monitor 1. Type help");
+  events_enable(TS_EVENTS_CORE_ENABLE_BITS_MASK);
+  log_line("tensor search lab monitor 2. Type help");
   read_and_run();
 }

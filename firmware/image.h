@@ -7,10 +7,14 @@
 #ifndef TS_IMAGE_H
 #define TS_IMAGE_H
 #include <stdint.h>
+#include "boot_rules.h"
 #include "slow.h"
 
 #define IMAGE_MAGIC         0x57465354    // "TSFW"
-#define IMAGE_MOST_BYTES    0x40000       // in SRAM, with its variables and stacks
+#define IMAGE_MOST_BYTES    0x40000       // in SRAM, with its variables and core 0's stack
+// The main firmware has to start PCIe within 20 ms of a reset, and the flash needs 10 ms for this
+// much. The ROM does not check it, so that programs that need no PCIe may be larger. image.py does.
+#define IMAGE_MOST_IN_FLASH 0x8000
 
 typedef struct {
   uint32_t magic;
@@ -22,25 +26,28 @@ typedef struct {
   uint32_t header_check;                  // CRC-32 of the header up to here
 } image_header;                           // the program starts at SRAM's first byte
 
-// Places in the flash. The program learns from the ROM which one it came from.
-enum { FROM_DEBUGGER, FROM_MAIN, FROM_BACKUP, FROM_MONITOR };
+// Places in the flash.
 #define FLASH_MAIN          0x000000
 #define FLASH_BACKUP        0x080000
 #define FLASH_MONITOR       0x100000
+#define FLASH_CRASH         0x1c0000      // the trace of a crash, see recorder.h
 #define FLASH_SCRATCH       (FLASH_BYTES - FLASH_SECTOR)   // free for tests
 
 static inline uint32_t flash_place(int from) {
   return from == FROM_BACKUP ? FLASH_BACKUP : from == FROM_MONITOR ? FLASH_MONITOR : FLASH_MAIN;
 }
 
-// CRC-32 as in zip files. Start with 0, or go on with an earlier result.
+// CRC-32 as in zip files. Start with 0, or go on with an earlier result. The table makes it five
+// times as fast as bit by bit, see IMAGE_MOST_IN_FLASH.
 static inline uint32_t crc32(uint32_t crc, const void *from, uint32_t n) {
   const uint8_t *p = from;
-  crc = ~crc;
-  while (n--) {
-    crc ^= *p++;
-    for (int i = 0; i < 8; i++) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320 : 0);
+  uint32_t table[256];
+  for (uint32_t i = 0; i < 256; i++) {
+    table[i] = i;
+    for (int bit = 0; bit < 8; bit++) table[i] = table[i] >> 1 ^ (table[i] & 1 ? 0xedb88320 : 0);
   }
+  crc = ~crc;
+  while (n--) crc = crc >> 8 ^ table[(crc ^ *p++) & 0xff];
   return ~crc;
 }
 

@@ -25,7 +25,8 @@ static void refuse(const char *what) {
 
 static struct {
   int fd;
-  uint32_t control;
+  uint32_t control, interrupts;
+  uint64_t sent;
   uint8_t waiting[64];         // typed, not yet read
   uint32_t first, count;
 } uart = {.fd = -1};
@@ -37,12 +38,13 @@ int slow_poll(void) {
     uart.waiting[(uart.first + uart.count++) % sizeof uart.waiting] = c;
     any = 1;
   }
-  return any;
+  return any && uart.interrupts & TS_UART_INTR_ENABLE_RX_WATERMARK_MASK;
 }
 static void uart_send(char c) {
   static char line[200];
   static size_t n;
-  if (!(uart.control & UART_CTRL_TX)) refuse("the UART");
+  if (!(uart.control & TS_UART_CTRL_TX_MASK)) refuse("the UART");
+  uart.sent++;
   if (uart.fd >= 0) {
     while (write(uart.fd, &c, 1) < 0 && (errno == EAGAIN || errno == EINTR)) usleep(1000);
     return;
@@ -64,6 +66,7 @@ static uint32_t pin_levels(void) {
 static struct {
   uint8_t *data, command;
   uint32_t address, position;  // bytes since it was selected
+  uint64_t sent;               // bytes read from it so far
   int may_write, busy;         // busy: this many more questions until it is done
   uint8_t page[FLASH_PAGE];    // the bytes of a page write
   uint32_t page_bytes;
@@ -84,7 +87,7 @@ static uint8_t flash_byte(uint8_t in) {
     return status;
   }
   if (p <= 3) { flash.address = (flash.address << 8 | in) % FLASH_BYTES; return 0xff; }
-  if (flash.command == 0x03) return flash.data[(flash.address + p - 4) % FLASH_BYTES];
+  if (flash.command == 0x03) { flash.sent++; return flash.data[(flash.address + p - 4) % FLASH_BYTES]; }
   if (flash.command == 0x02) flash.page[flash.page_bytes++ % FLASH_PAGE] = in;
   return 0xff;
 }
@@ -116,7 +119,7 @@ static struct {
 
 static void spi_run(void) {
   while (spi.segments) {
-    uint32_t s = spi.segment[0], length = (s >> SPI_LENGTH_SHIFT) + 1;
+    uint32_t s = spi.segment[0], length = (s >> TS_SPI_FLASH_COMMAND_LEN_SHIFT) + 1;
     int send = (s & 3 << 3) == SPI_SEND;
     if (send ? !spi.tx_count : spi.rx_count == RX_WORDS) return;       // waits for the firmware
     uint32_t word = send ? spi.tx[spi.tx_first] : 0;
@@ -131,7 +134,7 @@ static void spi_run(void) {
       spi.rx[(spi.rx_first + spi.rx_count++) % RX_WORDS] = word;
     }
     if (spi.done < length) continue;
-    if (!(s & SPI_KEEP_SELECTED)) flash_deselect();
+    if (!(s & TS_SPI_FLASH_COMMAND_CSAAT_MASK)) flash_deselect();
     spi.done = 0;
     memmove(spi.segment, spi.segment + 1, --spi.segments * sizeof *spi.segment);
   }
@@ -142,26 +145,27 @@ static void spi_run(void) {
 int slow_read(uint64_t address, uint64_t *value) {
   *value = 0;
   switch (address) {
-  case UART_CTRL: *value = uart.control; return 1;
-  case UART_STATUS: *value = uart.count ? 0 : UART_RX_EMPTY; return 1;
-  case UART_RDATA:
+  case TS_UART_INTR_ENABLE: *value = uart.interrupts; return 1;
+  case TS_UART_CTRL: *value = uart.control; return 1;
+  case TS_UART_STATUS: *value = uart.count ? 0 : TS_UART_STATUS_RXEMPTY_MASK; return 1;
+  case TS_UART_RDATA:
     if (!uart.count) refuse("the UART");
     *value = uart.waiting[uart.first];
     uart.first = (uart.first + 1) % sizeof uart.waiting;
     uart.count--;
     return 1;
-  case PINS_IN: *value = pin_levels(); return 1;
-  case PINS_OUT: *value = pins.out; return 1;
-  case PINS_OUT_ENABLE: *value = pins.enable; return 1;
-  case SPI_CONTROL: *value = spi.control; return 1;
-  case SPI_STATUS:
-    *value = (spi.segments < SEGMENTS ? SPI_READY : 0) | (spi.segments ? SPI_ACTIVE : 0) |
-             (spi.tx_count == TX_WORDS ? SPI_TX_FULL : 0) | (spi.rx_count ? 0 : SPI_RX_EMPTY);
+  case TS_GPIO_DATA_IN: *value = pin_levels(); return 1;
+  case TS_GPIO_DIRECT_OUT: *value = pins.out; return 1;
+  case TS_GPIO_DIRECT_OE: *value = pins.enable; return 1;
+  case TS_SPI_FLASH_CONTROL: *value = spi.control; return 1;
+  case TS_SPI_FLASH_STATUS:
+    *value = (spi.segments < SEGMENTS ? TS_SPI_FLASH_STATUS_READY_MASK : 0) | (spi.segments ? TS_SPI_FLASH_STATUS_ACTIVE_MASK : 0) |
+             (spi.tx_count == TX_WORDS ? TS_SPI_FLASH_STATUS_TXFULL_MASK : 0) | (spi.rx_count ? 0 : TS_SPI_FLASH_STATUS_RXEMPTY_MASK);
     return 1;
-  case SPI_CONFIG: *value = spi.config; return 1;
-  case SPI_CHIP: *value = spi.chip; return 1;
-  case SPI_ERRORS: *value = spi.errors; return 1;
-  case SPI_RXDATA:
+  case TS_SPI_FLASH_CONFIGOPTS: *value = spi.config; return 1;
+  case TS_SPI_FLASH_CSID: *value = spi.chip; return 1;
+  case TS_SPI_FLASH_ERROR_STATUS: *value = spi.errors; return 1;
+  case TS_SPI_FLASH_RXDATA:
     if (!spi.rx_count) refuse("the SPI block");
     *value = spi.rx[spi.rx_first];
     spi.rx_first = (spi.rx_first + 1) % RX_WORDS;
@@ -174,24 +178,25 @@ int slow_read(uint64_t address, uint64_t *value) {
 
 int slow_write(uint64_t address, uint32_t value) {
   switch (address) {
-  case UART_CTRL: uart.control = value; return 1;
-  case UART_WDATA: uart_send((char)value); return 1;
-  case PINS_OUT: pins.out = value; return 1;
-  case PINS_OUT_ENABLE: pins.enable = value; return 1;
-  case SPI_CONTROL: spi.control = value; return 1;
-  case SPI_CONFIG: spi.config = value; return 1;
-  case SPI_CHIP: spi.chip = value; return 1;
-  case SPI_ERRORS: spi.errors &= ~value; return 1;
-  case SPI_COMMAND: {
+  case TS_UART_INTR_ENABLE: uart.interrupts = value; return 1;
+  case TS_UART_CTRL: uart.control = value; return 1;
+  case TS_UART_WDATA: uart_send((char)value); return 1;
+  case TS_GPIO_DIRECT_OUT: pins.out = value; return 1;
+  case TS_GPIO_DIRECT_OE: pins.enable = value; return 1;
+  case TS_SPI_FLASH_CONTROL: spi.control = value; return 1;
+  case TS_SPI_FLASH_CONFIGOPTS: spi.config = value; return 1;
+  case TS_SPI_FLASH_CSID: spi.chip = value; return 1;
+  case TS_SPI_FLASH_ERROR_STATUS: spi.errors &= ~value; return 1;
+  case TS_SPI_FLASH_COMMAND: {
     uint32_t direction = value & 3 << 3;
-    if (spi.control != (SPI_ENABLE | SPI_OUTPUT_ENABLE) || spi.chip || value & 6 ||
+    if (spi.control != (TS_SPI_FLASH_CONTROL_SPIEN_MASK | TS_SPI_FLASH_CONTROL_OUTPUT_EN_MASK) || spi.chip || value & 6 ||
         spi.segments == SEGMENTS || (direction != SPI_SEND && direction != SPI_RECEIVE))
       refuse("the SPI block");
     spi.segment[spi.segments++] = value;
     spi_run();
     return 1;
   }
-  case SPI_TXDATA:
+  case TS_SPI_FLASH_TXDATA:
     if (spi.tx_count == TX_WORDS) refuse("the SPI block");
     spi.tx[(spi.tx_first + spi.tx_count++) % TX_WORDS] = value;
     spi_run();
@@ -199,6 +204,9 @@ int slow_write(uint64_t address, uint32_t value) {
   }
   return 0;
 }
+
+uint64_t slow_flash_bytes(void) { return flash.sent; }
+uint64_t slow_characters(void) { return uart.sent; }
 
 void slow_open(const char *uart_path, const char *flash_path, uint32_t levels) {
   pins.in = levels;

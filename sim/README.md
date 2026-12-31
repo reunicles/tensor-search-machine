@@ -12,13 +12,18 @@ lib/tensor_search.c        host library
    |  driver/ts_ioctl.h
 driver/tensor_search.c     Linux driver
    |  PCIe: card/registers.rdl, card/commands.rdl
-sim/card.c, sim/slow.c     simulated card: registers, DMA engine, memory, UART, flash, pins
-   |  firmware/device.h
-firmware/                  the card's own program, on two simulated RISC-V cores (Spike)
+sim/card.c                 simulated card, the side that the server sees
+sim/inside.c, sim/slow.c   the side that the firmware sees: queue, copy engines, clocks, UART, flash
+   |  card/chip.rdl, as card/chip_registers.h
+firmware/                  the card's own programs, on three simulated RISC-V cores (Spike)
 ```
 
 `sim/card.c` can also run the commands itself, in plain C, without the firmware. If a test fails
 with the firmware and passes without it, the bug is in the firmware.
+
+The simulated blocks are as strict as the chip will be. A register read with the wrong size, a
+copy without room, or a streamer that leaves its unit's SRAM stops the core or fails the copy.
+Card memory holds noise until the firmware has filled it. Core 0 has no vector instructions.
 
 ## Run it
 
@@ -30,12 +35,14 @@ sim/run.sh                               # all driver tests, about two minutes
 sim/run.sh python3 api/test_search.py    # the search tests that every card has to pass
 sim/run.sh sh                            # or any other command inside the virtual machine
 MEMORY=65536 sim/run.sh                  # the same with 64 GB on each card
-SRAM=512 sim/run.sh                      # with 512 KB of SRAM instead of 32 MB, so many more tiles
+SRAM=512 sim/run.sh                      # with 512 KB of SRAM in each unit instead of 2 MB, so more tiles
+PINS=3 sim/run.sh                        # start-up pins: here a memory window of 256 MB
 FIRMWARE= sim/run.sh                     # without the firmware
 sim/test_boot.py                         # boot ROM and lab monitor, no virtual machine
 FIRMWARE=FILE sim/run.sh                 # with another program instead of the boot ROM and flash
+TRACE=FILE sim/run.sh                    # each card logs its registers and commands, in FILE0 and FILE1
 sim/build.sh                             # after a change to the card, firmware, library or driver
-sim/test_rules.sh                        # compares the rules in firmware/rules.h with the spec
+sim/test_rules.sh                        # compares the rules in rules.h, blocks.h and boot_rules.h with the spec
 ```
 
 `MEMORY=65536` does not need 64 GB in your computer, because only the pages in use count.
@@ -47,8 +54,8 @@ sim/test_rules.sh                        # compares the rules in firmware/rules.
 | Normal work | Copies of all sizes, indexes in many parts, filters, results into GPU memory, rows and queries of many shapes, 64 GB |
 | Two devices | One card writes straight into the other. One card's driver unloads while the other uses its memory |
 | A lost GPU | It stops answering, or reads as all ones. The search reports an error instead of losing results |
-| A broken card | Memory error, a command that never ends, a card that a reset does not help, a card that is gone |
-| Start-up | Damaged, missing and lying firmware in the flash, start-up pins, stuck memory bits |
+| A broken card | Memory error, a command that never ends, a card that a reset does not help, a card that is gone, a firmware that hangs and leaves its trace in the flash |
+| Start-up | Damaged, missing and lying firmware in the flash, start-up pins, stuck memory bits, the watchdog, PCIe within 20 ms |
 | Programs | Killed in the middle, wrong addresses, many threads, driver reloaded while files are open |
 
 The virtual machine's Linux also checks the driver: lock order, sleeping in the wrong place,
@@ -64,7 +71,9 @@ To break the card, tests write to a few extra registers that only the simulated 
   traffic from the card to a GPU.
 - **NVIDIA's driver.** Direct copies are tested between two of our cards.
 - **An IOMMU.** The virtual machine has none, and servers usually do.
-- **The chip's own registers.** The firmware uses the ones proposed in `firmware/device.h`.
+- **The suppliers' blocks.** Clock generator, PCIe and DDR5 tuning always work here at once.
+- **What a server does after the card's watchdog.** A real card loses its PCIe addresses then,
+  and the server has to find it again. The simulated one keeps them.
 
 ## Good to know
 

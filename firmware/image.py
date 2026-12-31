@@ -6,9 +6,9 @@
 """
 import struct, sys, zlib
 
-SRAM, MOST = 0x80000000, 0x40000
+SRAM, MOST, MOST_IN_FLASH = 0x80000000, 0x40000, 0x8000
 PLACES, FLASH_BYTES = (0x000000, 0x080000, 0x100000), 0x200000
-VERSION = 1
+VERSION = 2
 
 def image(path):
     elf = open(path, "rb").read()
@@ -34,5 +34,9 @@ if __name__ == "__main__":
     flash = bytearray(b"\xff" * FLASH_BYTES)
     for place, path in zip(PLACES, programs):
         data = image(path)
+        size = len(data) - 64
+        print(f"{path}: {size} bytes")
+        # So that PCIe starts in time, see image.h. The monitor does not start it.
+        assert place == PLACES[2] or size <= MOST_IN_FLASH, f"{path} is larger than {MOST_IN_FLASH}"
         flash[place:place + len(data)] = data
     open(out, "wb").write(flash)

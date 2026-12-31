@@ -22,8 +22,10 @@
 
 namespace {
 
-// 1,024-bit vectors, as in the chip.
-const char ISA[] = "rv64gcv_zfh_zvfh_zba_zbb_zicntr_zvl1024b";
+// Core 0 has no vectors. The search units have them, with 1,024 bits, as in the chip.
+const char *isa(int core) {
+  return core ? "rv64gcv_zfh_zvfh_zba_zbb_zicntr_zvl1024b" : "rv64gc_zba_zbb_zicntr";
+}
 
 struct machine : simif_t {
   core_bus bus;
@@ -31,7 +33,6 @@ struct machine : simif_t {
   std::map<size_t, processor_t *> harts;
   std::vector<std::unique_ptr<processor_t>> cores;
   uint64_t entry = 0;
-  bool event[CORES] = {};
 
   char *memory_at(reg_t a) {
     if (a - TS_MAP_DRAM < bus.memory_bytes) return bus.memory + (a - TS_MAP_DRAM);
@@ -53,7 +54,7 @@ struct machine : simif_t {
       if (write) bus.memory_written();
       return true;
     }
-    if (a >= TS_MAP_SRAM || (n != 4 && n != 8) || a % n) return false;
+    if (n > 8) return false;             // the device functions refuse other wrong sizes
     uint64_t value = 0;
     if (write) { memcpy(&value, bytes, n); return bus.device_write(a, value, (int)n); }
     if (!bus.device_read(a, &value, (int)n)) return false;
@@ -102,13 +103,13 @@ extern "C" int core_start(const core_bus *bus, const char *program) {
   m = new machine;
   m->bus = *bus;
   if (!m->load(program)) return 0;
-  m->cfg.isa = ISA;
+  m->cfg.isa = isa(1);
   m->cfg.priv = "M";
-  m->cfg.hartids = {0, 1};
+  for (int i = 0; i < CORES; i++) m->cfg.hartids.push_back(i);
   for (int i = 0; i < CORES; i++) {
-    m->cores.push_back(std::make_unique<processor_t>(ISA, "M", &m->cfg, m, i, false, stderr, std::cerr));
+    m->cores.push_back(std::make_unique<processor_t>(isa(i), "M", &m->cfg, m, i, false, stderr, std::cerr));
     m->harts[i] = m->cores[i].get();
-    m->cores[i]->register_extension(find_extension("tsearch")());
+    if (i) m->cores[i]->register_extension(find_extension("tsearch")());
     core_reset(i);
   }
   return 1;
@@ -117,21 +118,25 @@ extern "C" int core_start(const core_bus *bus, const char *program) {
 extern "C" void core_reset(int core) {
   m->cores[core]->reset();
   m->cores[core]->get_state()->pc = m->entry;
-  m->event[core] = false;
 }
 
-extern "C" void core_event(int core) { m->event[core] = true; }
+// Only what the core has turned on in mie ends its wfi.
+static bool woken(int core) {
+  reg_t mie = m->cores[core]->get_state()->mie->read();
+  int wakes = m->bus.wakes(core);
+  return (wakes & CORE_EVENT && mie & MIP_MEIP) || (wakes & CORE_TIMER && mie & MIP_MTIP);
+}
 
 extern "C" int core_sleeps(int core) {
-  return m->cores[core]->is_waiting_for_interrupt() && !m->event[core];
+  return m->cores[core]->is_waiting_for_interrupt() && !woken(core);
 }
 
 extern "C" void core_step(int core, uint32_t instructions) {
-  processor_t *p = m->cores[core].get();
-  if (p->is_waiting_for_interrupt()) {
-    if (!m->event[core]) return;
-    m->event[core] = false;
-    p->clear_waiting_for_interrupt();
-  }
-  p->step(instructions);
+  if (core_sleeps(core)) return;
+  m->cores[core]->clear_waiting_for_interrupt();
+  m->cores[core]->step(instructions);
+}
+
+extern "C" uint64_t core_instructions(int core) {
+  return m->cores[core]->get_state()->minstret->read();
 }
